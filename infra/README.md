@@ -31,6 +31,8 @@ The backup is organized in repo on Backblaze storage bucket (S3 compatible). The
 restic -r s3:s3.eu-central-003.backblazeb2.com/BucketNameHere init
 ```
 
+Retention: after each nightly backup the CronJob runs `restic forget --keep-daily=7 --keep-weekly=4 --prune` (`restic.retention` in `values.yaml`). The policy applies per host+paths group: prod snapshots use host `scheduled-backup`, test writes to the same repo as `scheduled-backup-test` with retention off, so test never deletes and never counts as a prod daily. Snapshots taken by hand with another host or other paths are not thinned. Check that the Backblaze bucket lifecycle actually deletes old file versions ("Keep only the last version"), or pruned data may only be hidden and still billed.
+
 ## Networking with Cloudflare
 
 Tunnel routes, DNS and Cloudflare Access (who may open which hostname) are code in `terraform/`, applied by the `tofu` GitHub workflow; see `terraform/README.md`. By hand, once: create the tunnel in Zero Trust and put its token in `credentials/cloudflare.env`.

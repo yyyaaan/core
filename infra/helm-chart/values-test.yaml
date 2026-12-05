@@ -34,3 +34,6 @@ restic:
     tag: latest
   resticRepository: "s3:s3.eu-central-003.backblazeb2.com/yyyRestic"
   hostPathConfig: /Users/yyy/Lab/home/config
+  hostname: scheduled-backup-test
+  retention:
+    enabled: false  # same repo as prod: test must never forget/prune
