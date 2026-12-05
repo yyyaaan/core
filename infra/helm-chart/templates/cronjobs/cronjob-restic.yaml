@@ -15,7 +15,7 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
-          hostname: scheduled-backup
+          hostname: {{ .Values.restic.hostname }}  # restic snapshot host; forget groups by it
           initContainers:
           - name: mariadb-dump
             image: "{{ .Values.mariaDB.image.repository }}:{{ .Values.mariaDB.image.tag }}"
@@ -32,8 +32,7 @@ spec:
             volumeMounts:
             - name: dump-volume
               mountPath: /db-dump
-          containers:
-          - name: restic
+          - name: restic-backup
             image: "{{ $.Values.restic.image.repository }}:{{ $.Values.restic.image.tag }}"
             args:
             - -r
@@ -60,6 +59,27 @@ spec:
             - name: dump-volume
               mountPath: /db-dump
               readOnly: true
+          containers:
+          # runs after the backup; a failed prune retries without backing up again
+          - name: restic-retention
+            image: "{{ $.Values.restic.image.repository }}:{{ $.Values.restic.image.tag }}"
+            args:
+            - -r
+            - {{ $.Values.restic.resticRepository | quote }}
+            {{- with $.Values.restic.retention }}
+            {{- if .enabled }}
+            - forget
+            - --keep-daily={{ .keepDaily }}
+            - --keep-weekly={{ .keepWeekly }}
+            - --prune
+            {{- else }}
+            - snapshots
+            - --latest=1
+            {{- end }}
+            {{- end }}
+            envFrom:
+            - secretRef:
+                name: restic-credentials
           volumes:
           - name: config-folder
             hostPath:

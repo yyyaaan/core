@@ -81,3 +81,8 @@ restic:
     tag: "0.20.0"
   resticRepository: "s3:s3.eu-central-003.backblazeb2.com/yyyRestic"
   hostPathConfig: /mnt/kingston/home/config
+  hostname: scheduled-backup  # don't change: existing snapshots are grouped under it
+  retention:  # forget + prune after each backup; snapshots kept per host+paths group
+    enabled: true
+    keepDaily: 7
+    keepWeekly: 4
