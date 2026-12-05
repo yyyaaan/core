@@ -1,7 +1,7 @@
 namespace: web
 image:
   repository: ghcr.io/yyyaaan/core/play
-  tag: "sha-c822083"
+  tag: "sha-985c498"
   pullPolicy: IfNotPresent
 envFromSecretList:
   - email-credentials
