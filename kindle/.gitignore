@@ -1,0 +1,12 @@
+# Vendor packages: re-download from NiLuJe's snapshots thread (see AGENTS.md)
+to-device/mrpackages/
+to-device/extensions/MRInstaller/
+# Unpacked vendor downloads while working
+/KUAL-*/
+/kual-mrinstaller-*/
+/ScreenSavers/
+/USBNetwork/
+/onlinescreensaver-master/
+/MRInstaller-Kindle-Version/
+# Generated test images and NiLuJe's linkss image
+samples/*.png
