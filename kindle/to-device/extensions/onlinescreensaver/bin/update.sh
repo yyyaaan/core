@@ -78,10 +78,15 @@ else
 	fi
 fi
 
+# battery % rides along as ?batt= for py-play's footer (ignored by static hosts)
+BATT=`lipc-get-prop com.lab126.powerd battLevel 2>/dev/null`
+case "$IMAGE_URI" in *\?*) SEP="&" ;; *) SEP="?" ;; esac
+FETCH_URI="$IMAGE_URI${BATT:+${SEP}batt=$BATT}"
+
 # -f: HTTP errors fail instead of saving an error page as the PNG
 fetch_image () {
 	for TRY in 1 2 3; do
-		curl -fsSkL -m 30 "$IMAGE_URI" -o $TMPFILE && return 0
+		curl -fsSkL -m 30 "$FETCH_URI" -o $TMPFILE && return 0
 		logger "Download attempt $TRY failed"
 		sleep 3
 	done

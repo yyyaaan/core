@@ -5,6 +5,9 @@ Private routes accept, in order:
 - `Authorization: Bearer $INTERNAL_TOKEN`, for in-cluster callers (the mailing CronJob)
 - locally: ALLOW_LOCAL_AUTH=true LOCAL_AUTH_EMAIL=t@t.dev uv run play-dev
 Unset ACCESS_TEAM_DOMAIN / ACCESS_AUD / INTERNAL_TOKEN disable that path (fail closed).
+
+LAN routes (`lan_or_user`) are open to direct calls, i.e. the Kindle via the NodePort,
+and fall back to `require_user` for anything that came through Traefik or Cloudflare.
 """
 
 import asyncio
@@ -70,3 +73,26 @@ async def require_user(
     if settings.allow_local_auth and settings.local_auth_email:
         return settings.local_auth_email.lower().strip()
     raise HTTPException(401, "Authentication required")
+
+
+# set by Traefik (every Ingress request, incl. the tunnel) or by Cloudflare;
+# a direct NodePort call has none, and a LAN client adding one only locks itself out
+PROXY_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+    "cf-connecting-ip",
+    "cf-ray",
+)
+
+
+async def lan_or_user(
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(None),
+    authorization: str | None = Header(None),
+    settings: Settings = Depends(get_settings),
+) -> str:
+    if not any(h in request.headers for h in PROXY_HEADERS):
+        return "lan"
+    return await require_user(request, cf_access_jwt_assertion, authorization, settings)
