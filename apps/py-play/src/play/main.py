@@ -1,10 +1,11 @@
 import asyncio
 import logging
+from hmac import compare_digest
 from datetime import datetime
 from json import dumps
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from uvicorn import run
 
@@ -13,7 +14,8 @@ from play.config import get_settings
 from play.digest.build import get_digest
 from play.energy.spot import spot_chart
 from play.energy.water import meter_snapshot
-from play.kindle.ha import HAConfigError, fetch_snapshot
+from play.kindle import panel
+from play.kindle.ha import HAConfigError, call_service, fetch_snapshot, fetch_states
 from play.kindle.render import png
 from play.mail import send_email
 from play.templating import templates
@@ -30,6 +32,11 @@ async def upstream_error(request: Request, exc: httpx.HTTPError):
     return JSONResponse({"detail": f"upstream error: {exc}"}, status_code=502)
 
 
+@app.exception_handler(HAConfigError)
+async def ha_config_error(request: Request, exc: HAConfigError):
+    return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
 @app.get("/")
 async def root(request: Request):
     payload = {
@@ -39,6 +46,7 @@ async def root(request: Request):
             "/public/spot",
             "/public/water.jpg",
             "/kindle.png (LAN only)",
+            "/kindle/panel.png, /kindle/panel.json, POST /kindle/action/NAME (LAN only)",
             "POST /scheduled?audience=N",
         ],
     }
@@ -79,15 +87,52 @@ async def kindle_png(
     batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
 ):
     """Kindle lock screen; `batt` = Kindle battery %."""
-    try:
-        snap = await fetch_snapshot(datetime.now(get_settings().zone))
-    except HAConfigError as exc:
-        raise HTTPException(503, str(exc)) from exc
+    snap = await fetch_snapshot(datetime.now(get_settings().zone))
     snap.kindle_batt = batt
+    return _png(await asyncio.to_thread(png, snap))
+
+
+@app.get(
+    "/kindle/panel.png",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}}},
+)
+async def kindle_panel_png(
+    batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
+):
+    """Kindle wake panel with live state; tap areas in /kindle/panel.json."""
+    state = panel.build(await fetch_states(), datetime.now(get_settings().zone))
+    state.kindle_batt = batt
+    return _png(await asyncio.to_thread(panel.png, state))
+
+
+@app.get("/kindle/panel.json")
+async def kindle_panel_json(_: str = Depends(lan_or_user)):
+    """Tap areas [x0, y0, x1, y1] per action name; fixed, so fetch once."""
+    return {"size": [panel.W, panel.H], "targets": panel.TARGETS}
+
+
+@app.post("/kindle/action/{name}", status_code=204)
+async def kindle_action(
+    name: str,
+    x_panel_key: str = Header(""),
+    _: str = Depends(lan_or_user),
+):
+    """Run one panel action; needs `X-Panel-Key`."""
+    key = get_settings().kindle_panel_key.get_secret_value()
+    if not key:
+        raise HTTPException(503, "KINDLE_PANEL_KEY is not set")
+    if not compare_digest(x_panel_key.encode(), key.encode()):
+        raise HTTPException(403, "bad panel key")
+    if name not in panel.TARGETS:
+        raise HTTPException(404, f"unknown action {name!r}")
+    await call_service(*panel.resolve(name, await fetch_states()))
+    return Response(status_code=204)
+
+
+def _png(content: bytes) -> Response:
     return Response(
-        content=await asyncio.to_thread(png, snap),
-        media_type="image/png",
-        headers={"Cache-Control": "no-store"},
+        content=content, media_type="image/png", headers={"Cache-Control": "no-store"}
     )
 
 

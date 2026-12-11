@@ -19,8 +19,8 @@ Rejected:
 ```
 apps/py-play  (kindle module, src/play/kindle/)
    GET  /kindle.png?batt=N  Pillow render on request from HA REST states (token = k8s Secret)
-   GET  /kindle/panel.png   control screen + layout JSON (tile rects → action names)  ← not built yet
-   POST /kindle/action/<n>  calls the HA service for that action                     ← not built yet
+   GET  /kindle/panel.png   wake panel with live state; GET /kindle/panel.json = fixed tap rects per action
+   POST /kindle/action/<n>  runs that action (allowlist in panel.py), header X-Panel-Key
    LAN: NodePort 30799 (play-lan); via the tunnel these routes need Cloudflare Access
         │
         ▼
@@ -90,7 +90,9 @@ Next on the server:
 - [x] Verified after deploy: `https://play.yan.fi/kindle.png` is 401 (public path closed), `http://192.168.4.81:30799/kindle.png?batt=50` returns the image. `HA_TOKEN` reaches the pod via `task infra:secrets` (env is read at pod start; without it `/kindle.png` is 503)
 - [x] `IMAGE_URI` points at py-play (`config.sh`)
 - [ ] On the Kindle: copy the extension (`config.sh`, `update.sh` with `?batt=`), run Update now, check the lock screen shows live data and the battery
-- [ ] Wake panel: py-play panel/actions, then the Kindle-side daemon
+- [x] Wake panel layout settled 2026-12-11 (layout A); py-play `panel.png` / `panel.json` / `action` built, not yet deployed
+- [ ] Deploy: add `KINDLE_PANEL_KEY` to `play.env`, `task infra:secrets`, merge, sync
+- [ ] Kindle-side wake panel daemon
 
 ## Online Screensaver notes
 
@@ -142,11 +144,15 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
   - Weather row: "Now" = today's icon (`weather.forecast_home`) and Vallox / heat pump outdoor (`sensor.vallox_outdoor_air` / `sensor.cu401b_s_outside_temperature`, the Viessmann), then 3 days with icon and min/max.
   - Bottom: unlabelled icon pills on the left (grey outline when off, filled black with watts when on): air-flow icon + Vallox profile (`sensor.vallox_current_profile`), plug = Ulko (`switch.deltacooutdoor_socket_1`, watts from `sensor.deltacooutdoor_power` when on), car = car charger (`switch.smart_socket_ip44_socket_1`, `sensor.smart_socket_ip44_power`); on the right ⚡ kWh today (`sensor.electricy_15min_consumption`, a Wh running total that resets at midnight).
   - Not on screen by choice: spot price, weather trend graphs, temperature charts (flat most days), device battery warnings (the Kindle's own battery stays in the footer).
-- Exposure: NodePort 30799 (`play-lan` Service) for LAN access (the Kindle can't do Cloudflare Access). Anything on the LAN can read the image and, later, trigger actions, same as HA webhooks with `local_only`. Through the tunnel the routes return 401 (`lan_or_user`); to view in a browser, add the path to `play_private` in `infra/terraform/access.tf`.
+- Exposure: NodePort 30799 (`play-lan` Service) for LAN access (the Kindle can't do Cloudflare Access). Anything on the LAN can read the images; actions also need the `X-Panel-Key` header (`KINDLE_PANEL_KEY`, a random key on the Kindle, not the HA token), and a custom header also stops cross-site browser POSTs. Through the tunnel the routes return 401 (`lan_or_user`); to view in a browser, add the path to `play_private` in `infra/terraform/access.tf`.
 - Follow the root rules: ship through a PR and ArgoCD, never `helm upgrade` from here.
 
 ## Wake panel (design notes)
 
+- Layout (settled 2026-12-11, refine don't redesign), top to bottom: header (time, inside temp); Scenes tiles Bright / Eat / Movie / Sleep (`scene.light_bright_2`, `light_eat_2`, `light_scene_movie_2`, `light_sleep_2`; the un-suffixed ones are dead); Living room and Bathroom step bars off/10/25/50/75 with the live % (`light.spotit_4`, `light.spotit_5`); Lights & TV toggles Wall, WC (`light.seinavalot_2`, `light.spotit_6`) and TVs Frame, RollIt, YYY (`media_player.samsung_the_frame_65`, `rollit`, `samsungyyy`); Blinds Open / Close (scenes); then the lock screen's bottom pills, tappable: Vallox cycles Home → Boost → Away (`fan.set_preset_mode`), UlkoPower and Charger toggle the sockets.
+- Left out by choice: All lights off, outdoor lights, alarm (needs a PIN), siren, camera switches. Step bars instead of drag sliders (e-ink can't redraw while dragging). Scenes and blinds are stateless, so the daemon gives the tap feedback.
+- TVs: the Samsungs expose only turn_off in HA (no Wake-on-LAN set up), so the server sends turn_off when on and turn_on when off; turn_on returns 502 until HA can wake them.
+- Daemon rule: toggles and the Vallox cycle are not idempotent, so never retry an action POST and ignore taps until the redraw lands.
 - Trigger: a daemon on the Kindle waits for the screensaver to end (`lipc-wait-event com.lab126.powerd outOfScreenSaver`).
 - While active: pause the Kindle UI (`killall -STOP cvm`, as kindle-dash does), draw `/kindle/panel.png` with FBInk, read taps from `/dev/input/eventX`, map them to tiles using the layout JSON, `POST /kindle/action/<name>`, and redraw.
 - Exit after 30–60 s idle or a power press: resume the UI (`killall -CONT cvm`) and let it sleep.
@@ -162,7 +168,6 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 
 ## Open decisions
 
-- Which lights/scenes get panel tiles.
 - Mounting orientation and the day/night refresh schedule.
 
 ## References

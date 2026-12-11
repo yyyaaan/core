@@ -1,6 +1,10 @@
-"""HA states + daily forecast -> Snapshot. States failing is fatal (502); the rest is soft."""
+"""HA REST: states + daily forecast -> Snapshot, raw states and service calls for the panel.
+
+States failing is fatal (502); the forecast is soft.
+"""
 
 import logging
+from contextlib import asynccontextmanager
 from datetime import date, datetime
 
 import httpx
@@ -100,20 +104,39 @@ def build(
     return s
 
 
-async def fetch_snapshot(now: datetime) -> Snapshot:
+@asynccontextmanager
+async def ha():
     settings = get_settings()
     token = settings.ha_token.get_secret_value()
     if not token:
         raise HAConfigError("HA_TOKEN is not set")
-    base = settings.ha_url.rstrip("/")
     async with client(timeout=10) as c:
+        c.base_url = settings.ha_url.rstrip("/")
         c.headers["Authorization"] = f"Bearer {token}"
-        r = await c.get(f"{base}/api/states")
+        yield c
+
+
+async def fetch_states() -> dict[str, dict]:
+    async with ha() as c:
+        r = await c.get("/api/states")
+        r.raise_for_status()
+        return {e["entity_id"]: e for e in r.json()}
+
+
+async def call_service(domain: str, service: str, data: dict) -> None:
+    async with ha() as c:
+        r = await c.post(f"/api/services/{domain}/{service}", json=data)
+        r.raise_for_status()
+
+
+async def fetch_snapshot(now: datetime) -> Snapshot:
+    async with ha() as c:
+        r = await c.get("/api/states")
         r.raise_for_status()
         states = {e["entity_id"]: e.get("state") for e in r.json()}
         try:
             fr = await c.post(
-                f"{base}/api/services/weather/get_forecasts?return_response",
+                "/api/services/weather/get_forecasts?return_response",
                 json={"entity_id": WEATHER, "type": "daily"},
             )
             fr.raise_for_status()

@@ -20,6 +20,9 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 | `GET /public/spot` | Nordpool FI 15-min spot price chart (Plotly, plotly.js inlined) | Home Assistant |
 | `GET /public/water.jpg` | Water meter crop of Frigate's `tech` camera | Home Assistant |
 | `GET /kindle.png?batt=N` | Kindle lock screen, 758×1024 8-bit gray, rendered per request from HA (LAN only, see Auth) | Kindle Online Screensaver, every 15 min |
+| `GET /kindle/panel.png?batt=N` | Kindle wake panel (controls) with live state, same format (LAN only) | Kindle wake panel daemon |
+| `GET /kindle/panel.json` | Fixed tap areas `{action: [x0, y0, x1, y1]}` for the panel (LAN only) | Kindle wake panel daemon, once |
+| `POST /kindle/action/{name}` | Runs one panel action (204); needs header `X-Panel-Key` = `KINDLE_PANEL_KEY` (403 wrong, 503 unset, 404 unknown) | Kindle wake panel daemon |
 
 `/public/*` paths are configured in HA by hand (see `infra/README.md`); don't rename them. Upstream `httpx` failures map to 502.
 
@@ -27,7 +30,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 
 - `config.py`: all settings (`pydantic-settings`, env vars). `TZ` comes from the `tz-config` secret, `SMTP2GO_API_KEY` from `email-credentials`, the auth settings from `play-credentials`.
 - `digest/`: `bbc.py` (fixtures), `hok.py` (Bonus tuplana), `migri.py` (citizenship processing time), `build.py` (assemble + cache), rendered with `templates/digest.html` (email-safe inline styles).
-- `kindle/`: `ha.py` (HA states + daily forecast -> `Snapshot`; entity IDs live here), `render.py` (Pillow drawing, vendored Liberation Sans in `fonts/` because the slim image has no fonts). Preview without HA: `uv run python -m play.kindle.render out.png`. Layout and design decisions: `kindle/AGENTS.md`.
+- `kindle/`: `ha.py` (HA states + daily forecast -> `Snapshot`; entity IDs live here), `render.py` (Pillow drawing, vendored Liberation Sans in `fonts/` because the slim image has no fonts), `panel.py` (wake panel: entities, fixed tap targets, render, and `resolve()` mapping a target name to an HA service call; the request picks only a name, never an entity or service). Preview without HA: `uv run python -m play.kindle.render out.png`, `uv run python -m play.kindle.panel out.png`. Layout and design decisions: `kindle/AGENTS.md`.
 - `energy/`: `spot.py` (Elering prices + chart, cached per quarter-hour), `water.py` (Pillow crop).
 - `mail.py`: SMTP2GO MIME endpoint. `httpclient.py`: shared `httpx.AsyncClient` factory.
 
@@ -36,7 +39,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 - BBC: JSON API `web-cdn.api.bbci.co.uk/wc-poll-data/container/sport-data-scores-fixtures` (what the scores page itself calls). Times are UTC ISO; convert with `zoneinfo`.
 - HOK-Elanto `hok-elanto.fi/ajankohtaista/ajankohtaista-asiakasomistajalle` (moved from `/s-etukortti/...` in Dec 2026; the old URL 404s): Next.js server-rendered page. The section is the siblings after the `h2` containing "tuplana", up to the next `h2`. Campaigns are the lines after "Ajankohtaiset Bonus tuplana -kampanjat:", written as `<li>` items, `- ` lines or plain lines. A label ending in ":" (e.g. "Mukana olevat ravintolat:") starts a dash sub-list, which is skipped. "Ei kampanjoita" or nothing means no campaign. The parser raises if the heading or the "-kampanjat:" line disappears, so a layout change shows up as "failed to load content" instead of a silent "no offer".
 - Migri `migri.fi/en/processing-times`: Liferay server-rendered. Find the `.tabPanel` whose `.heading` is "Citizenship application for an adult", then the "Electronic application" column by header text. Values are shown as published (Jan 2025 used ranges like "9–31 months"); the "in most cases" estimate can be longer than "minority", so keep Migri's labels. The legal maximum row is deliberately not shown. Estimates change every ~2 months. HOK and Migri failures are soft: the email still goes out.
-- Home Assistant REST (`HA_URL`, default the in-cluster `ha-service`; `HA_TOKEN` from `play-credentials`): `GET /api/states` once per render, plus `POST /api/services/weather/get_forecasts?return_response` (daily; met.no's list starts with today, so days are picked by local date). States failing is a 502 and a missing token a 503, so the Kindle's `curl -f` keeps its last image; a missing entity or forecast renders as "–". Locally: `HA_URL=http://192.168.4.81:8123` with the token from `infra/credentials/play.env`.
+- Home Assistant REST (`HA_URL`, default the in-cluster `ha-service`; `HA_TOKEN` from `play-credentials`): `GET /api/states` once per render, `POST /api/services/<domain>/<service>` for panel actions, plus `POST /api/services/weather/get_forecasts?return_response` (daily; met.no's list starts with today, so days are picked by local date). States failing is a 502 and a missing token a 503, so the Kindle's `curl -f` keeps its last image; a missing entity or forecast renders as "–". Locally: `HA_URL=http://192.168.4.81:8123` with the token from `infra/credentials/play.env`.
 - Elering `api/nps/price`: 15-min resolution since Nordpool's 2025 switch; the `end` bound is inclusive.
 
 ## Tests
