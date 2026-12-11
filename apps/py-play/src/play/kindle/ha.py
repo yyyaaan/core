@@ -35,6 +35,7 @@ SWITCHES = {
 }
 KWH_TODAY = "sensor.electricy_15min_consumption"  # Wh, resets at midnight
 VALLOX_PROFILE = "sensor.vallox_current_profile"
+KINDLE_BATTERY = "sensor.kindle_battery"  # written by us, no HA config
 SUN = {"sunrise": "sensor.sun_next_rising", "sunset": "sensor.sun_next_setting"}
 MISSING = {"unknown", "unavailable", "", None}
 
@@ -127,6 +128,25 @@ async def call_service(domain: str, service: str, data: dict) -> None:
     async with ha() as c:
         r = await c.post(f"/api/services/{domain}/{service}", json=data)
         r.raise_for_status()
+
+
+async def report_battery(pct: int) -> None:
+    """Soft: a failure only logs. HA forgets the state on restart until the next report."""
+    attributes = {
+        "friendly_name": "Kindle battery",
+        "unit_of_measurement": "%",
+        "device_class": "battery",
+        "state_class": "measurement",
+    }
+    try:
+        async with ha() as c:
+            r = await c.post(
+                f"/api/states/{KINDLE_BATTERY}",
+                json={"state": pct, "attributes": attributes},
+            )
+            r.raise_for_status()
+    except (HAConfigError, httpx.HTTPError) as exc:
+        log.warning("kindle battery not reported: %r", exc)
 
 
 async def fetch_snapshot(now: datetime) -> Snapshot:

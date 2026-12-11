@@ -15,7 +15,13 @@ from play.digest.build import get_digest
 from play.energy.spot import spot_chart
 from play.energy.water import meter_snapshot
 from play.kindle import panel
-from play.kindle.ha import HAConfigError, call_service, fetch_snapshot, fetch_states
+from play.kindle.ha import (
+    HAConfigError,
+    call_service,
+    fetch_snapshot,
+    fetch_states,
+    report_battery,
+)
 from play.kindle.render import png
 from play.mail import send_email
 from play.templating import templates
@@ -86,9 +92,11 @@ async def water_jpg():
 async def kindle_png(
     batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
 ):
-    """Kindle lock screen; `batt` = Kindle battery %."""
+    """Kindle lock screen; `batt` = Kindle battery %, also stored in HA."""
     snap = await fetch_snapshot(datetime.now(get_settings().zone))
     snap.kindle_batt = batt
+    if batt is not None:
+        await report_battery(batt)
     return _png(await asyncio.to_thread(png, snap))
 
 

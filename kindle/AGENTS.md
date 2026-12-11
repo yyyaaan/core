@@ -12,7 +12,7 @@ Rejected:
 - **Always-on dashboard (kiosk `~ds`, kindle-dash style, touch zones):** 1–3 days of battery and must stay awake.
 - **KOReader's SSH server:** old Dropbear, only while KOReader is open, deprecated.
 - **sibbl/hass-lovelace-kindle-screensaver:** headless Chromium on the Pi next to Frigate, a HACS kiosk integration and an e-ink theme, fuzzy anti-aliased screenshots, cron-stale images, and unknown card positions for touch.
-- **KUAL menu or browser page for controls:** works but looks poor; KUAL stays the fallback.
+- **KUAL menu or browser page for controls:** works but looks poor; the wake panel replaced it.
 
 ## Architecture
 
@@ -82,20 +82,11 @@ Done:
 - [x] Python 3.9.8 on the PATH; FBInk at `/mnt/us/usbnet/bin/fbink`
 - [x] Online Screensaver auto-download enabled (2026-12-10 22:58)
 
-Next on the Kindle:
 - [x] Timer wakes work and follow the schedule (night of 2026-12-10)
 - [x] Auto-refresh confirmed 2026-12-11: each timer wake reaches the network in 3–4 s, downloads on the first try and returns to the screensaver
-
-Next on the server:
-- [x] py-play `kindle` module: `/kindle.png` + LAN NodePort 30799 + `HA_TOKEN` (deployed 2026-12-11, #118)
-- [x] Verified after deploy: `https://play.yan.fi/kindle.png` is 401 (public path closed), `http://192.168.4.81:30799/kindle.png?batt=50` returns the image. `HA_TOKEN` reaches the pod via `task infra:secrets` (env is read at pod start; without it `/kindle.png` is 503)
-- [x] `IMAGE_URI` points at py-play (`config.sh`)
-- [ ] On the Kindle: copy the extension (`config.sh`, `update.sh` with `?batt=`), run Update now, check the lock screen shows live data and the battery
-- [x] Wake panel layout settled 2026-12-11 (layout A); py-play `panel.png` / `panel.json` / `action` built, not yet deployed
-- [ ] Deploy: add `KINDLE_PANEL_KEY` to `play.env`, `task infra:secrets`, merge, sync
-- [x] Wake panel server side deployed and tested (#120)
-- [x] Wake panel daemon verified on the device 2026-12-11: open on wake, actions, header → Kindle UI, power, idle sleep; running from KUAL Start
-- [ ] Wake panel: Start at boot after a day of use
+- [x] py-play lock screen `/kindle.png` deployed (#118) and shown on the Kindle; LAN NodePort 30799, public path 401
+- [x] Wake panel: py-play routes deployed (#120); daemon verified on the device 2026-12-11 (wake, actions, header → Kindle UI, power, idle sleep) and started at boot
+- [ ] After merging this branch: Kindle battery appears as `sensor.kindle_battery` in HA; the lock screen updates right after the panel closes
 
 ## Online Screensaver notes
 
@@ -108,7 +99,7 @@ Next on the server:
 - `lipc-probe -v com.lab126.powerd` / `com.lab126.wifid` lists the available properties. Its output includes saved Wi-Fi networks and credentials' usernames: never commit it.
 - Log: `/tmp/onlinescreensaver.log` on the Kindle.
 - The folder must be named `onlinescreensaver`: scripts hardcode `/mnt/us/extensions/onlinescreensaver`.
-- Battery: `update.sh` POSTs `{"kindle_battery": "<n>"}` to `WEBHOOKADR` (an HA webhook URL) after each refresh while the screensaver is showing. An HA webhook automation can store it in an `input_number`. Alternative: the renderer's route (create `input_number` + `input_boolean` helpers, import the repo's blueprint, set `HA_BATTERY_WEBHOOK`, and patch `update.sh` to add `?batteryLevel=<n>&isCharging=<0|1>` to the image request; the renderer README has the patch). Battery level on the device: `gasgauge-info -c` or `lipc-get-prop com.lab126.powerd battLevel`.
+- Battery: reaches HA through py-play (see Server side). The fork's `WEBHOOKADR` POST stays unused.
 - Testing without HA: `python3 -m http.server 8000` in a folder with a test PNG, and point `IMAGE_URI` at it.
 
 ## Kindle setup
@@ -139,7 +130,7 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 
 ## Server side (py-play)
 
-- `/kindle.png`: 758×1024 8-bit grayscale, drawn with Pillow in `apps/py-play/src/play/kindle/` (`render.py` layout, `ha.py` entity IDs; route, auth and failure behaviour in `apps/py-play/AGENTS.md`). Preview with sample data: `uv run python -m play.kindle.render out.png`. Data from HA's REST API with a long-lived token, `HA_TOKEN` in `infra/credentials/play.env` (reaches the cluster as the `play-credentials` Secret; never in values). The Kindle passes `?batt=<n>` (`update.sh`) and py-play draws it in the footer; forwarding it to HA is not done (would replace the unused `WEBHOOKADR`).
+- `/kindle.png`: 758×1024 8-bit grayscale, drawn with Pillow in `apps/py-play/src/play/kindle/` (`render.py` layout, `ha.py` entity IDs; route, auth and failure behaviour in `apps/py-play/AGENTS.md`). Preview with sample data: `uv run python -m play.kindle.render out.png`. Data from HA's REST API with a long-lived token, `HA_TOKEN` in `infra/credentials/play.env` (reaches the cluster as the `play-credentials` Secret; never in values). The Kindle passes `?batt=<n>` (`update.sh`, the wake panel); py-play draws it in the footer and writes it to HA as `sensor.kindle_battery` (`POST /api/states`, no HA config; HA forgets it on restart until the next fetch, at most 15 min by day).
 - Lock screen, top to bottom (settled 2026-12-11 after three design rounds; refine, don't redesign):
   - Header: date; next sunrise/sunset (`sensor.sun_next_rising`, `sensor.sun_next_setting`, UTC timestamps).
   - Hero: inside temp (Airthings `sensor.view_plus_temperature`); beside it, small with icons, living room and garage (Verisure smoke detectors `sensor.smoke_detector_olohuone_temperature`, `sensor.smoke_detector_varasto_temperature`; "Varasto" is the garage).
@@ -154,14 +145,14 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 
 - Layout (settled 2026-12-11, refine don't redesign), top to bottom: header (time, inside temp); Scenes tiles Bright / Eat / Movie / Sleep (`scene.light_bright_2`, `light_eat_2`, `light_scene_movie_2`, `light_sleep_2`; the un-suffixed ones are dead); Living room and Bathroom step bars off/10/25/50/75 with the live % (`light.spotit_4`, `light.spotit_5`); Lights & TV toggles Wall, WC (`light.seinavalot_2`, `light.spotit_6`) and TVs Frame, RollIt, YYY (`media_player.samsung_the_frame_65`, `rollit`, `samsungyyy`); Blinds Open / Close (scenes, small buttons); then the lock screen's bottom pills, tappable: Vallox toggles Home ↔ Boost (`fan.set_preset_mode`; any other profile goes to Home), UlkoPower and Charger toggle the sockets.
 - Left out by choice: All lights off, outdoor lights, alarm (needs a PIN), siren, camera switches. Step bars instead of drag sliders (e-ink can't redraw while dragging). Scenes and blinds are stateless, so the daemon gives the tap feedback.
-- TVs: the Samsungs expose only turn_off in HA (no Wake-on-LAN set up), so the server sends turn_off when on and turn_on when off; turn_on returns 502 until HA can wake them.
+- TVs: the Samsungs expose only turn_off in HA (no Wake-on-LAN set up), so the server sends turn_off when on and turn_on when off; turn_on returns 502 (Wake-on-LAN skipped by choice).
 - Daemon rule: toggles and the Vallox pill are not idempotent, so never retry an action POST and ignore taps until the redraw lands.
 - Daemon (`wakepanel.py`): listens to `lipc-wait-event -m com.lab126.powerd outOfScreenSaver,goingToScreenSaver` (restarted if it exits). On wake: `killall -STOP cvm`, grab the touchscreen (`EVIOCGRAB`; taps made before the grab stay queued in the paused UI and run on resume, so wait for the panel before tapping), draw the last panel from `/tmp/wakepanel.png` at once, then fetch a fresh one, retrying every 1.5 s while Wi-Fi comes up. Taps are ignored until that first refresh, so nothing acts on the stale image. If `cvm` is already stopped (KOReader), the panel doesn't open; `/tmp/wakepanel.paused` marks a pause that is ours, and only then do the daemon, its restart and `stop.sh` resume `cvm`. Tap: black fill on the tile (FBInk `--cls`, DU waveform), one POST, redraw 1 s later, taps ignored until then.
 - Exits: power press (`goingToScreenSaver`) → ungrab + `killall -CONT cvm`, the Kindle shows the screensaver; 45 s without taps → the same, then `powerd powerButton 1`; tap the header (y < 90, the "Home" title) → resume and open the Kindle home screen (the way to KUAL and books). A `finally` and the SIGTERM/SIGHUP handlers always resume `cvm`; any error from py-play only skips that refresh or action.
+- After closing to the screensaver (power or idle), the daemon fetches `/kindle.png` into `bg_ss00.png` and redraws it, so the lock screen shows what the panel changed. Best effort: if Wi-Fi is already off, the old image stays until the next timer refresh.
 - Timer wakes: Online Screensaver's `update.sh` touches `/tmp/wakepanel.skip` around its `wakeUp` … `powerButton`, and the daemon skips wakes while the flag is under 3 min old.
 - Touch: the device with `ABS_MT_POSITION_X` in `/proc/bus/input/devices` (override `WAKEPANEL_DEV`), scaled by its `EVIOCGABS` range. On the PW2 it is `/dev/input/event1`, multitouch, ranges 0–757 × 0–1023 (already screen pixels, no swap/flip), and it reports each lift twice (`ABS_MT_TRACKING_ID -1`, `BTN_TOUCH 0`), so a lift only counts after a press. If taps land in the wrong place, `wakepanel.py touch-test` prints mapped coordinates; fix with `WAKEPANEL_TOUCH=swap,flipx,flipy`.
 - Run: KUAL → Wake panel → Start (background, until reboot) or Start at boot (upstart job `wakepanel`, respawns). Log `/tmp/wakepanel.log`. Testing over SSH: `bin/run.sh show` opens the panel immediately.
-- Fallback with no daemon: a KUAL menu calling `/kindle/action/<name>` with `curl` (not built).
 
 ## Gotchas
 
@@ -172,10 +163,6 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 - The HA long-lived token stays on the server. The Kindle only knows py-play URLs and the panel key.
 - Wake panel stuck with the UI frozen: `killall -CONT cvm` over SSH, or hold power ~40 s. If it breaks at boot, delete `extensions/wakepanel/bin/wakepanel.py` over USB.
 - With KOReader in front, KOReader may hold the touchscreen grab; the wake panel is meant for the stock UI.
-
-## Open decisions
-
-- Mounting orientation and the day/night refresh schedule.
 
 ## References
 

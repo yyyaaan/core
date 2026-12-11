@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -121,12 +122,38 @@ def test_next_days_after_midnight_skips_today():
 
 
 @pytest.fixture
-def client(monkeypatch):
+def reported(monkeypatch):
+    calls = []
+
+    async def fake_report(pct):
+        calls.append(pct)
+
+    monkeypatch.setattr(main, "report_battery", fake_report)
+    return calls
+
+
+@pytest.fixture
+def client(monkeypatch, reported):
     async def fake_snapshot(now):
         return render.sample(kindle_batt=None)
 
     monkeypatch.setattr(main, "fetch_snapshot", fake_snapshot)
     return TestClient(main.app)
+
+
+def test_kindle_png_reports_battery(client, reported):
+    client.get("/kindle.png?batt=84")
+    client.get("/kindle.png")
+    assert reported == [84]
+
+
+def test_report_battery_is_soft(monkeypatch):
+    monkeypatch.setattr(
+        ha,
+        "get_settings",
+        lambda: main.get_settings().model_copy(update={"ha_token": SecretStr("")}),
+    )
+    asyncio.run(ha.report_battery(50))  # logs, doesn't raise
 
 
 def test_kindle_png_direct(client):

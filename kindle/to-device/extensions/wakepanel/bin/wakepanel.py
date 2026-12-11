@@ -12,6 +12,7 @@ import fcntl
 import json
 import logging
 import os
+import shutil
 import select
 import signal
 import struct
@@ -25,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_FILE = os.path.join(HERE, "..", "key")  # KINDLE_PANEL_KEY, not in git
 FBINK = "/mnt/us/usbnet/bin/fbink"
 PNG = "/tmp/wakepanel.png"  # last panel, drawn instantly on the next wake
+LOCKSCREEN = "/mnt/us/linkss/screensavers/bg_ss00.png"  # same file as onlinescreensaver
 LOCK = "/tmp/wakepanel.lock"
 PAUSED = "/tmp/wakepanel.paused"  # exists while we hold cvm stopped
 SKIP_FLAG = "/tmp/wakepanel.skip"  # set by onlinescreensaver during its timer wakes
@@ -207,14 +209,15 @@ class Panel:
         with urllib.request.urlopen(BASE + "/kindle/panel.json", timeout=3) as r:
             self.targets = json.load(r)["targets"]
 
-    def fetch_png(self):
+    def download(self, path, dest):
         batt = out("lipc-get-prop", "com.lab126.powerd", "battLevel").strip()
-        url = BASE + "/kindle/panel.png" + ("?batt=" + batt if batt.isdigit() else "")
+        url = BASE + path + ("?batt=" + batt if batt.isdigit() else "")
         with urllib.request.urlopen(url, timeout=4) as r:
             data = r.read()
-        with open(PNG + ".tmp", "wb") as f:
+        tmp = "/tmp/wakepanel.download"  # not in linkss' folder, which shows any file
+        with open(tmp, "wb") as f:
             f.write(data)
-        os.replace(PNG + ".tmp", PNG)
+        shutil.move(tmp, dest)
 
     def post(self, name):
         req = urllib.request.Request(
@@ -253,17 +256,19 @@ class Panel:
         self.refresh_at = time.time()
         log.info("opened")
 
-    def close(self, then=None):
+    def close(self, then="power"):
         if not self.active:
             return
         self.touch.grab(False)
         resume_cvm()
         self.active = False
         self.refresh_at = None
-        log.info("closed (%s)", then or "power")
+        log.info("closed (%s)", then)
         if then == "sleep" and not in_screensaver():
             time.sleep(0.5)
             sh("lipc-set-prop", "-i", "com.lab126.powerd", "powerButton", "1")
+        if then in ("sleep", "power"):
+            self.update_lockscreen()
         elif then == "ui":
             sh(
                 "lipc-set-prop",
@@ -272,11 +277,23 @@ class Panel:
                 "app://com.lab126.booklet.home",
             )
 
+    def update_lockscreen(self):
+        # show what the panel changed now, not at the next timer refresh; best effort
+        time.sleep(1)  # let the screensaver draw the old image first
+        try:
+            self.download("/kindle.png", LOCKSCREEN)
+        except Exception as exc:  # e.g. Wi-Fi already off
+            log.info("lock screen not updated: %r", exc)
+            return
+        if in_screensaver():
+            fbink("-f", "-g", "file=" + LOCKSCREEN)
+            log.info("lock screen updated")
+
     def refresh(self):
         try:
             if not self.targets:
                 self.fetch_targets()
-            self.fetch_png()
+            self.download("/kindle/panel.png", PNG)
         except Exception as exc:  # Wi-Fi coming up, py-play restarting, bad body
             log.info("refresh failed: %r", exc)
             self.refresh_at = time.time() + 1.5
@@ -404,7 +421,7 @@ def main():
     try:
         panel.run(show=cmd == "show")
     finally:  # never leave the Kindle UI frozen
-        panel.close()
+        panel.close("exit")
         lock.truncate(0)  # so stop.sh can't kill a reused pid
 
 
