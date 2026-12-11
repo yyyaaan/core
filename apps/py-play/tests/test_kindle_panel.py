@@ -109,13 +109,12 @@ def test_resolve(name, expected):
     "current, nxt",
     [
         ("home", "boost"),
-        ("boost", "away"),
+        ("boost", "home"),
         ("away", "home"),
-        ("fireplace", "home"),
         (None, "home"),
     ],
 )
-def test_vallox_cycles(current, nxt):
+def test_vallox_toggles_home_boost(current, nxt):
     states = {"fan.vallox": _s("on", preset_mode=current)}
     assert panel.resolve("vallox", states)[2]["preset_mode"] == nxt
 

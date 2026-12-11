@@ -132,7 +132,6 @@ SOCKETS = {
     ),
 }
 VALLOX = "fan.vallox"
-VALLOX_NEXT = {"home": "boost", "boost": "away"}  # anything else -> home
 INSIDE = "sensor.view_plus_temperature"
 TV_OFF = {"off", "standby"}
 
@@ -154,7 +153,7 @@ def _targets() -> dict[str, tuple[int, int, int, int]]:
     toggles = list(TOGGLES)
     t |= zip(toggles[:2], _row(546, 3, 60))
     t |= zip(toggles[2:], _row(620, 3, 60))
-    t |= zip(BLINDS, _row(734, 2, 80))
+    t |= zip(BLINDS, _row(734, 3, 60))  # first two of three slots
     t |= zip(["vallox", *SOCKETS], _row(856, 3, 60))
     return t
 
@@ -229,7 +228,7 @@ def resolve(name: str, states: dict[str, dict]) -> tuple[str, str, dict]:
     if name in SOCKETS:
         return "switch", "toggle", {"entity_id": SOCKETS[name][2]}
     if name == "vallox":
-        nxt = VALLOX_NEXT.get(_attr(states, VALLOX, "preset_mode"), "home")
+        nxt = "boost" if _attr(states, VALLOX, "preset_mode") == "home" else "home"
         return "fan", "set_preset_mode", {"entity_id": VALLOX, "preset_mode": nxt}
     dim, step = name.rsplit("_", 1)
     eid = DIMMERS[dim][1]
@@ -252,12 +251,12 @@ def _tile(img, d, rect, draw, label, isz=56):
     text(d, (cx, iy + isz + 12), label, 24, bold=True, anchor="ma")
 
 
-def _wide_tile(img, d, rect, draw, label, isz=52):
+def _button(img, d, rect, draw, label, isz=34):
     x0, y0, x1, y1 = rect
-    d.rounded_rectangle(rect, radius=18, outline=BLACK, width=3)
-    x, cy = (x0 + x1 - isz - 18 - tw(d, label, 28, True)) / 2, (y0 + y1) / 2
+    d.rounded_rectangle(rect, radius=14, outline=BLACK, width=3)
+    x, cy = (x0 + x1 - isz - 12 - tw(d, label, 24, True)) / 2, (y0 + y1) / 2
     icon(img, draw, x, cy - isz / 2, isz)
-    text(d, (x + isz + 18, cy), label, 28, bold=True, anchor="lm")
+    text(d, (x + isz + 12, cy), label, 24, bold=True, anchor="lm")
 
 
 def _step(d, rect, step, pct):
@@ -321,7 +320,7 @@ def render(s: PanelState) -> Image.Image:
 
     _label(d, TARGETS["blinds_open"], "Blinds")
     for name, (label, draw, _) in BLINDS.items():
-        _wide_tile(img, d, TARGETS[name], draw, label)
+        _button(img, d, TARGETS[name], draw, label)
 
     rule(d, TARGETS["vallox"][1] - 22, strong=True)
     _pill(
