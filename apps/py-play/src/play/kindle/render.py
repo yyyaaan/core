@@ -1,61 +1,60 @@
-"""Lock screen prototype (settled design): 758x1024 8-bit grayscale PNG.
+"""Kindle lock screen PNG from a Snapshot; None values draw as "–".
 
-Values are a snapshot of the real HA entities on 2026-12-11 19:45 (entity per constant).
-Layout reference for py-play's /kindle.png.
-
-uv run --no-project --with pillow python -I kindle/design/lockscreen.py
-Writes kindle/samples/lockscreen.png and lockscreen-charging.png (car charger on).
+Preview: uv run python -m play.kindle.render out.png
 """
 
 import math
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 758, 1024
 BLACK, DARK, MID, LIGHT, WHITE = 0, 85, 153, 221, 255
-FONTS = Path("/usr/share/fonts/truetype")
+FONTS = Path(__file__).with_name("fonts")
 SS = 4  # icon supersampling
-M = 40  # page margin
+M = 40
+NA = "–"
+
+
+@dataclass
+class Day:
+    label: str
+    condition: str | None
+    low: float | None
+    high: float | None
 
 
 @dataclass
 class Snapshot:
-    as_of: str = "19:45"
-    date: str = "Friday, 11 December"
-    sunrise: str = "09:17"  # sensor.sun_next_rising
-    sunset: str = "15:01"  # sensor.sun_next_setting
-    inside: float = 19.4  # sensor.view_plus_temperature
-    humidity: int = 41  # sensor.view_plus_humidity
-    voc: int = 1258  # sensor.view_plus_vocs
-    pm25: int = 5  # sensor.view_plus_pm2_5
-    co2: int = 610  # sensor.vallox_carbon_dioxide
-    living: float = 20.7  # sensor.smoke_detector_olohuone_temperature
-    garage: float = 9.0  # sensor.smoke_detector_varasto_temperature
-    out_vallox: float = -3.5  # sensor.vallox_outdoor_air
-    out_heatpump: float = -2.5  # sensor.cu401b_s_outside_temperature
-    now_kind: str = "cloudy"  # weather.forecast_home state
-    forecast: tuple = (
-        ("Sat", "snowy", -4, -3),
-        ("Sun", "snowy", -5, -3),
-        ("Mon", "cloudy", -5, -4),
-    )
-    kwh_today: float = (
-        48.6  # sensor.electricy_15min_consumption (Wh, resets at midnight)
-    )
-    vallox_profile: str = "home"  # sensor.vallox_current_profile
-    ulko_w: float | None = (
-        None  # switch.deltacooutdoor_socket_1 / sensor.deltacooutdoor_power; None = off
-    )
-    charger_w: float | None = (
-        None  # switch.smart_socket_ip44_socket_1 / sensor.smart_socket_ip44_power
-    )
-    kindle_batt: int = 84
+    date: str
+    as_of: str
+    sunrise: str | None = None
+    sunset: str | None = None
+    inside: float | None = None
+    humidity: float | None = None
+    voc: float | None = None
+    pm25: float | None = None
+    co2: float | None = None
+    living: float | None = None
+    garage: float | None = None
+    out_vallox: float | None = None
+    out_heatpump: float | None = None
+    now_condition: str | None = None
+    forecast: list[Day] = field(default_factory=list)
+    kwh_today: float | None = None
+    vallox_profile: str | None = None
+    ulko_on: bool | None = None
+    ulko_w: float | None = None
+    charger_on: bool | None = None
+    charger_w: float | None = None
+    kindle_batt: int | None = None
 
 
-# Airthings-style bands (approximate)
+# approx. Airthings bands
 LEVELS = {
     "rh": lambda v: "good" if 30 <= v <= 60 else "fair" if 25 <= v <= 70 else "poor",
     "voc": lambda v: "good" if v < 250 else "fair" if v < 2000 else "poor",
@@ -64,36 +63,46 @@ LEVELS = {
 }
 
 
-def font(size, bold=False, family="liberation"):
-    if family == "dejavu":
-        name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-    else:
-        name = "LiberationSans-Bold.ttf" if bold else "LiberationSans-Regular.ttf"
-    return ImageFont.truetype(str(FONTS / family / name), size)
+@lru_cache
+def font(size, bold=False):
+    name = "LiberationSans-Bold.ttf" if bold else "LiberationSans-Regular.ttf"
+    return ImageFont.truetype(str(FONTS / name), size)
 
 
-def text(d, xy, s, size, bold=False, fill=BLACK, anchor="la", family="liberation"):
-    d.text(xy, s, font=font(size, bold, family), fill=fill, anchor=anchor)
+def text(d, xy, s, size, bold=False, fill=BLACK, anchor="la"):
+    d.text(xy, s, font=font(size, bold), fill=fill, anchor=anchor)
 
 
 def tw(d, s, size, bold=False):
     return d.textlength(s, font=font(size, bold))
 
 
+def _r(v, nd):
+    return round(v, nd) + 0.0  # no -0.0
+
+
 def deg(t):
-    return f"{t:.1f}°"
+    return NA if t is None else f"{_r(t, 1):.1f}°"
+
+
+def whole(v):
+    return NA if v is None else f"{_r(v, 0):.0f}"
 
 
 def watts(w):
     return f"{w / 1000:.1f} kW" if w >= 1000 else f"{w:.0f} W"
 
 
-# --- icons: drawn as masks, pasted in any gray --------------------------------
+@lru_cache(maxsize=64)
 def _mask(size, draw):
     s = size * SS
     m = Image.new("L", (s, s), 0)
     draw(ImageDraw.Draw(m), s)
     return m.resize((size, size), Image.LANCZOS)
+
+
+def icon(img, draw, x, y, size, fill=BLACK):
+    img.paste(fill, (int(x), int(y)), _mask(size, draw))
 
 
 def _cloud(d, x, y, w, fill):
@@ -113,9 +122,8 @@ def _sun(d, cx, cy, r, fill):
         d.line([p0, p1], fill=fill, width=max(2, int(r * 0.22)))
 
 
+@lru_cache
 def weather_icon(kind):
-    """met.no condition -> mask drawer."""
-
     def draw(d, s):
         if kind == "sunny":
             _sun(d, s / 2, s / 2, s * 0.22, 255)
@@ -134,7 +142,7 @@ def weather_icon(kind):
                 )
         else:
             _cloud(d, s * 0.08, s * 0.12, s * 0.84, 255)
-            if kind in ("rainy", "pouring", "snowy-rainy"):
+            if kind in ("rainy", "pouring", "snowy-rainy", "lightning-rainy"):
                 for i in range(4 if kind != "snowy-rainy" else 2):
                     x = s * (0.25 + i * 0.16)
                     d.line(
@@ -143,14 +151,10 @@ def weather_icon(kind):
                         width=int(s * 0.05),
                     )
             if kind in ("snowy", "snowy-rainy"):
+                shift = 0.3 if kind == "snowy-rainy" else 0
                 for i in range(3 if kind == "snowy" else 2):
                     for j in range(2):
-                        x = s * (
-                            0.28
-                            + i * 0.22
-                            + j * 0.11
-                            + (0.3 if kind == "snowy-rainy" else 0)
-                        )
+                        x = s * (0.28 + i * 0.22 + j * 0.11 + shift)
                         y = s * (0.74 + j * 0.13)
                         r = s * 0.035
                         d.ellipse([x - r, y - r, x + r, y + r], fill=255)
@@ -169,7 +173,7 @@ def sofa(d, s):
         [s * 0.74, s * 0.42, s * 0.96, s * 0.8], radius=s * 0.07, fill=255
     )
     d.rectangle([s * 0.2, s * 0.6, s * 0.8, s * 0.8], fill=255)
-    g = s * 0.035  # gaps between cushion, arms and seat
+    g = s * 0.035
     d.line([s * 0.26 + g, s * 0.6, s * 0.74 - g, s * 0.6], fill=0, width=int(g * 1.4))
     d.line(
         [s * 0.26 + g / 2, s * 0.48, s * 0.26 + g / 2, s * 0.8], fill=0, width=int(g)
@@ -204,7 +208,6 @@ def bolt(d, s):
 
 
 def fan(d, s):
-    """Air flow: three strokes, top curls up, bottom curls down."""
     w = int(s * 0.09)
     d.line([s * 0.06, s * 0.36, s * 0.66, s * 0.36], fill=255, width=w)
     d.arc([s * 0.54, s * 0.12, s * 0.78, s * 0.36 + w / 2], 180, 450, fill=255, width=w)
@@ -258,11 +261,6 @@ def car(d, s):
         d.ellipse([s * (cx - 0.11), s * 0.65, s * (cx + 0.11), s * 0.87], fill=255)
 
 
-def icon(img, draw, x, y, size, fill=BLACK):
-    img.paste(fill, (int(x), int(y)), _mask(size, draw))
-
-
-# --- blocks -------------------------------------------------------------------
 def rule(d, y, strong=False):
     d.line([M, y, W - M, y], fill=BLACK if strong else LIGHT, width=3 if strong else 2)
 
@@ -277,67 +275,54 @@ def chip(d, x, y, level, size=18):
         outline=BLACK,
         width=2,
     )
-    text(
-        d,
-        (x + 10, y + 5),
-        level,
-        size,
-        bold=True,
-        fill=WHITE if level == "poor" else BLACK,
-    )
+    fg = WHITE if level == "poor" else BLACK
+    text(d, (x + 10, y + 5), level, size, bold=True, fill=fg)
 
 
 def hero(img, d, s, y):
     text(d, (M - 10, y), deg(s.inside), 190, bold=True)
-    # secondary temps: icon + value, right-aligned beside the big number
     for i, (draw, val) in enumerate([(sofa, s.living), (garage, s.garage)]):
         yy = y + 18 + i * 92
-        v = deg(val)
         icon(img, draw, W - M - 54, yy - 2, 54, fill=DARK)
-        text(d, (W - M - 66, yy), v, 44, bold=True, fill=DARK, anchor="ra")
+        text(d, (W - M - 66, yy), deg(val), 44, bold=True, fill=DARK, anchor="ra")
 
 
 def air_row(d, s, y):
     items = [
-        ("Humidity", f"{s.humidity}", "%", LEVELS["rh"](s.humidity)),
-        ("VOC", f"{s.voc}", "ppb", LEVELS["voc"](s.voc)),
-        ("PM2.5", f"{s.pm25}", "µg/m³", LEVELS["pm"](s.pm25)),
-        ("CO₂", f"{s.co2}", "ppm", LEVELS["co2"](s.co2)),
+        ("Humidity", s.humidity, "%", "rh"),
+        ("VOC", s.voc, "ppb", "voc"),
+        ("PM2.5", s.pm25, "µg/m³", "pm"),
+        ("CO₂", s.co2, "ppm", "co2"),
     ]
     col = (W - 2 * M) / len(items)
-    for i, (label, val, unit, lvl) in enumerate(items):
+    for i, (label, v, unit, band) in enumerate(items):
         x = M + col * i
-        text(
-            d,
-            (x, y),
-            label,
-            22,
-            fill=DARK,
-            family="dejavu" if "₂" in label else "liberation",
-        )
+        text(d, (x, y), label, 22, fill=DARK)
+        val = whole(v)
         text(d, (x, y + 30), val, 44, bold=True)
-        text(d, (x + tw(d, val, 44, True) + 5, y + 52), unit, 18, fill=DARK)
-        chip(d, x, y + 92, lvl)
+        if v is not None:
+            text(d, (x + tw(d, val, 44, True) + 5, y + 52), unit, 18, fill=DARK)
+            chip(d, x, y + 92, LEVELS[band](v))
 
 
-def outlook(img, d, s, y, isz=72):
-    """Now (Vallox / heat pump outdoor) first, then the next 3 days."""
+def outlook(img, d, s, y, isz=80):
     first = 228
-    rest = (W - 2 * M - first) / len(s.forecast)
+    rest = (W - 2 * M - first) / 3
     cx = M + first / 2
-    text(d, (cx, y), "Now", 26, bold=True, anchor="ma")
-    icon(img, weather_icon(s.now_kind), cx - isz / 2, y + 34, isz, fill=DARK)
     ty = y + 46 + isz
-    a, b = f"{s.out_vallox:.1f}", f" / {deg(s.out_heatpump)}"
+    text(d, (cx, y), "Now", 26, bold=True, anchor="ma")
+    icon(img, weather_icon(s.now_condition), cx - isz / 2, y + 34, isz, fill=DARK)
+    a = NA if s.out_vallox is None else f"{_r(s.out_vallox, 1):.1f}"
+    b = f" / {deg(s.out_heatpump)}"
     w = tw(d, a, 34, True) + tw(d, b, 28)
     text(d, (cx - w / 2, ty + 34), a, 34, bold=True, anchor="ls")
     text(d, (cx - w / 2 + tw(d, a, 34, True), ty + 34), b, 28, fill=DARK, anchor="ls")
     d.line([M + first, y + 4, M + first, ty + 40], fill=LIGHT, width=2)
-    for i, (day, kind, lo, hi) in enumerate(s.forecast):
+    for i, day in enumerate(s.forecast[:3]):
         cx = M + first + rest * i + rest / 2
-        text(d, (cx, y), day, 26, bold=True, anchor="ma")
-        icon(img, weather_icon(kind), cx - isz / 2, y + 34, isz, fill=DARK)
-        lo_s, hi_s = f"{lo}°", f"{hi}°"
+        text(d, (cx, y), day.label, 26, bold=True, anchor="ma")
+        icon(img, weather_icon(day.condition), cx - isz / 2, y + 34, isz, fill=DARK)
+        lo_s, hi_s = f"{whole(day.low)}°", f"{whole(day.high)}°"
         w = tw(d, lo_s, 28) + tw(d, "  ", 28) + tw(d, hi_s, 28, True)
         text(d, (cx - w / 2, ty + 34), lo_s, 28, fill=DARK, anchor="ls")
         text(d, (cx + w / 2, ty + 34), hi_s, 28, bold=True, anchor="rs")
@@ -348,16 +333,14 @@ def pill_w(d, label, bold, size=21):
 
 
 def pill(img, d, x, y, draw, label, on, strong=False, size=21, h=40):
-    """Icon + label. Filled black when on; grey outline when off."""
     isz = 24
     w = pill_w(d, label, on or strong, size)
     box = [x, y, x + w, y + h]
     if on:
         d.rounded_rectangle(box, radius=h // 2, fill=BLACK)
     else:
-        d.rounded_rectangle(
-            box, radius=h // 2, outline=BLACK if strong else MID, width=2
-        )
+        outline = BLACK if strong else MID
+        d.rounded_rectangle(box, radius=h // 2, outline=outline, width=2)
     fg = WHITE if on else BLACK if strong else DARK
     icon(img, draw, x + 12, y + (h - isz) / 2, isz, fill=fg)
     text(
@@ -372,72 +355,91 @@ def pill(img, d, x, y, draw, label, on, strong=False, size=21, h=40):
     return w
 
 
+def socket_label(on, w):
+    if on is None:
+        return NA
+    if not on:
+        return "off"
+    return "on" if w is None else watts(w)
+
+
 def status(img, d, s, y):
-    """Icon pills on the left (Vallox profile, Ulko, car charger), today's kWh on the right."""
-    k = f"{s.kwh_today:.1f} kWh"
-    text(d, (W - M, y + 33), k, 46, bold=True, anchor="ra")
-    kx = W - M - tw(d, k, 46, True) - 48
-    icon(img, bolt, kx, y + 36, 40)
+    k = NA if s.kwh_today is None else f"{s.kwh_today:.1f} kWh"
+    text(d, (W - M, y + 37), k, 40, bold=True, fill=DARK, anchor="ra")
+    kx = W - M - tw(d, k, 40, True) - 42
+    icon(img, bolt, kx, y + 39, 34, fill=DARK)
+    profile = (s.vallox_profile or NA).capitalize()
     pills = [
-        (fan, s.vallox_profile.capitalize(), False, True),
-        (
-            plug,
-            "off" if s.ulko_w is None else watts(s.ulko_w),
-            s.ulko_w is not None,
-            False,
-        ),
-        (
-            car,
-            "off" if s.charger_w is None else watts(s.charger_w),
-            s.charger_w is not None,
-            False,
-        ),
+        (fan, profile, False, True),
+        (plug, socket_label(s.ulko_on, s.ulko_w), bool(s.ulko_on), False),
+        (car, socket_label(s.charger_on, s.charger_w), bool(s.charger_on), False),
     ]
     x, py = M, y + 34
     for draw, label, on, strong in pills:
         if (
             x > M and x + pill_w(d, label, on or strong) > kx - 16
-        ):  # wrap rather than run into the kWh
+        ):  # wrap before the kWh
             x, py = M, py + 48
         x += pill(img, d, x, py, draw, label, on, strong) + 10
 
 
-def render(s: Snapshot):
+def render(s: Snapshot) -> Image.Image:
     img = Image.new("L", (W, H), WHITE)
     d = ImageDraw.Draw(img)
     text(d, (M, 32), s.date, 30, bold=True)
-    text(
-        d,
-        (W - M, 34),
-        f"↑ {s.sunrise}   ↓ {s.sunset}",
-        28,
-        anchor="ra",
-        family="dejavu",
-    )
+    sun = f"↑ {s.sunrise or NA}   ↓ {s.sunset or NA}"
+    text(d, (W - M, 34), sun, 28, anchor="ra")
     hero(img, d, s, 136)
     air_row(d, s, 380)
     rule(d, 528, strong=True)
-    outlook(img, d, s, 558, isz=80)
+    outlook(img, d, s, 558)
     rule(d, 772)
     status(img, d, s, 798)
     d.line([M, H - 58, W - M, H - 58], fill=LIGHT, width=2)
     text(d, (M, H - 40), f"as of {s.as_of}", 22, fill=DARK)
-    text(d, (W - M, H - 40), f"Kindle {s.kindle_batt}%", 22, fill=DARK, anchor="ra")
+    if s.kindle_batt is not None:
+        text(d, (W - M, H - 40), f"Kindle {s.kindle_batt}%", 22, fill=DARK, anchor="ra")
     return img
 
 
-if __name__ == "__main__":
-    out = (
-        Path(sys.argv[1])
-        if len(sys.argv) > 1
-        else Path(__file__).parents[1] / "samples"
+def png(s: Snapshot) -> bytes:
+    out = BytesIO()
+    render(s).save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def sample(**overrides) -> Snapshot:
+    # real values, 2026-12-11 19:45
+    s = Snapshot(
+        date="Friday, 11 December",
+        as_of="19:45",
+        sunrise="09:17",
+        sunset="15:01",
+        inside=19.4,
+        humidity=41,
+        voc=1258,
+        pm25=5,
+        co2=610,
+        living=20.7,
+        garage=9.0,
+        out_vallox=-3.5,
+        out_heatpump=-2.5,
+        now_condition="cloudy",
+        forecast=[
+            Day("Sat", "snowy", -4, -3),
+            Day("Sun", "snowy", -5, -3),
+            Day("Mon", "cloudy", -5, -4),
+        ],
+        kwh_today=48.6,
+        vallox_profile="home",
+        ulko_on=False,
+        charger_on=False,
+        kindle_batt=84,
     )
-    out.mkdir(exist_ok=True)
-    snap = Snapshot()
-    for name, s in [
-        ("lockscreen", snap),
-        ("lockscreen-charging", replace(snap, charger_w=2310, vallox_profile="boost")),
-    ]:
-        p = out / f"{name}.png"
-        render(s).save(p, format="PNG", optimize=True)
-        print(p)
+    for k, v in overrides.items():
+        setattr(s, k, v)
+    return s
+
+
+if __name__ == "__main__":
+    Path(sys.argv[1] if len(sys.argv) > 1 else "kindle.png").write_bytes(png(sample()))

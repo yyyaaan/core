@@ -8,6 +8,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 - `auth.py` (`require_user`) verifies the `Cf-Access-Jwt-Assertion` token itself: RS256 against the team's keys, issuer, and `aud` of that Access app. There is no email allowlist; the Access policy is the user list. Never trust `Cf-Access-Authenticated-User-Email` or any other plain header.
 - A new private route needs both `Depends(require_user)` and its path in `play_private`'s `destinations`. Without the second, the edge sends no token and the route returns 401.
 - In-cluster callers (the mailing CronJob) send `Authorization: Bearer $INTERNAL_TOKEN`.
+- LAN routes use `lan_or_user`: a direct call (the Kindle via the `play-lan` NodePort, 30799) passes; a request carrying any proxy header (`X-Forwarded-*`, `X-Real-Ip`, `Forwarded`, `Cf-*`, which Traefik and Cloudflare always add) falls back to `require_user`. So on the public hostname these routes return 401 unless the path is also added to `play_private`.
 - `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` and `INTERNAL_TOKEN` come from the `play-credentials` secret (`infra/credentials/play.env`). An unset value disables that path, so a missing secret fails closed.
 
 ## Routes
@@ -18,6 +19,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 | `POST /scheduled?audience=N` | Rebuild digest, email first N of `email_recipients` (0 = refresh only) | `play-mailing` CronJob, 09:39 Europe/Helsinki |
 | `GET /public/spot` | Nordpool FI 15-min spot price chart (Plotly, plotly.js inlined) | Home Assistant |
 | `GET /public/water.jpg` | Water meter crop of Frigate's `tech` camera | Home Assistant |
+| `GET /kindle.png?batt=N` | Kindle lock screen, 758×1024 8-bit gray, rendered per request from HA (LAN only, see Auth) | Kindle Online Screensaver, every 15 min |
 
 `/public/*` paths are configured in HA by hand (see `infra/README.md`); don't rename them. Upstream `httpx` failures map to 502.
 
@@ -25,6 +27,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 
 - `config.py`: all settings (`pydantic-settings`, env vars). `TZ` comes from the `tz-config` secret, `SMTP2GO_API_KEY` from `email-credentials`, the auth settings from `play-credentials`.
 - `digest/`: `bbc.py` (fixtures), `hok.py` (Bonus tuplana), `migri.py` (citizenship processing time), `build.py` (assemble + cache), rendered with `templates/digest.html` (email-safe inline styles).
+- `kindle/`: `ha.py` (HA states + daily forecast -> `Snapshot`; entity IDs live here), `render.py` (Pillow drawing, vendored Liberation Sans in `fonts/` because the slim image has no fonts). Preview without HA: `uv run python -m play.kindle.render out.png`. Layout and design decisions: `kindle/AGENTS.md`.
 - `energy/`: `spot.py` (Elering prices + chart, cached per quarter-hour), `water.py` (Pillow crop).
 - `mail.py`: SMTP2GO MIME endpoint. `httpclient.py`: shared `httpx.AsyncClient` factory.
 
@@ -33,6 +36,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 - BBC: JSON API `web-cdn.api.bbci.co.uk/wc-poll-data/container/sport-data-scores-fixtures` (what the scores page itself calls). Times are UTC ISO; convert with `zoneinfo`.
 - HOK-Elanto `hok-elanto.fi/ajankohtaista/ajankohtaista-asiakasomistajalle` (moved from `/s-etukortti/...` in Dec 2026; the old URL 404s): Next.js server-rendered page. The section is the siblings after the `h2` containing "tuplana", up to the next `h2`. Campaigns are the lines after "Ajankohtaiset Bonus tuplana -kampanjat:", written as `<li>` items, `- ` lines or plain lines. A label ending in ":" (e.g. "Mukana olevat ravintolat:") starts a dash sub-list, which is skipped. "Ei kampanjoita" or nothing means no campaign. The parser raises if the heading or the "-kampanjat:" line disappears, so a layout change shows up as "failed to load content" instead of a silent "no offer".
 - Migri `migri.fi/en/processing-times`: Liferay server-rendered. Find the `.tabPanel` whose `.heading` is "Citizenship application for an adult", then the "Electronic application" column by header text. Values are shown as published (Jan 2025 used ranges like "9–31 months"); the "in most cases" estimate can be longer than "minority", so keep Migri's labels. The legal maximum row is deliberately not shown. Estimates change every ~2 months. HOK and Migri failures are soft: the email still goes out.
+- Home Assistant REST (`HA_URL`, default the in-cluster `ha-service`; `HA_TOKEN` from `play-credentials`): `GET /api/states` once per render, plus `POST /api/services/weather/get_forecasts?return_response` (daily; met.no's list starts with today, so days are picked by local date). States failing is a 502 and a missing token a 503, so the Kindle's `curl -f` keeps its last image; a missing entity or forecast renders as "–". Locally: `HA_URL=http://192.168.4.81:8123` with the token from `infra/credentials/play.env`.
 - Elering `api/nps/price`: 15-min resolution since Nordpool's 2025 switch; the `end` bound is inclusive.
 
 ## Tests

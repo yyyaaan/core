@@ -1,17 +1,20 @@
+import asyncio
 import logging
 from datetime import datetime
 from json import dumps
 
 import httpx
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from uvicorn import run
 
-from play.auth import require_user
+from play.auth import lan_or_user, require_user
 from play.config import get_settings
 from play.digest.build import get_digest
 from play.energy.spot import spot_chart
 from play.energy.water import meter_snapshot
+from play.kindle.ha import HAConfigError, fetch_snapshot
+from play.kindle.render import png
 from play.mail import send_email
 from play.templating import templates
 
@@ -35,6 +38,7 @@ async def root(request: Request):
             "/view",
             "/public/spot",
             "/public/water.jpg",
+            "/kindle.png (LAN only)",
             "POST /scheduled?audience=N",
         ],
     }
@@ -64,6 +68,27 @@ async def spot():
 )
 async def water_jpg():
     return Response(content=await meter_snapshot(), media_type="image/jpeg")
+
+
+@app.get(
+    "/kindle.png",
+    response_class=Response,
+    responses={200: {"content": {"image/png": {}}}},
+)
+async def kindle_png(
+    batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
+):
+    """Kindle lock screen; `batt` = Kindle battery %."""
+    try:
+        snap = await fetch_snapshot(datetime.now(get_settings().zone))
+    except HAConfigError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    snap.kindle_batt = batt
+    return Response(
+        content=await asyncio.to_thread(png, snap),
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/view", response_class=HTMLResponse)

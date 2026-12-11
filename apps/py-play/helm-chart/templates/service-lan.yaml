@@ -1,0 +1,19 @@
+{{- if .Values.lan.nodePort }}
+# Kindle LAN access; lan_or_user gates proxied requests
+apiVersion: v1
+kind: Service
+metadata:
+  name: play-lan
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: play
+spec:
+  type: NodePort
+  selector:
+    app: play
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: {{ .Values.service.targetPort }}
+      nodePort: {{ .Values.lan.nodePort }}
+{{- end }}
