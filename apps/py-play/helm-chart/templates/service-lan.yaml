@@ -1,6 +1,5 @@
 {{- if .Values.lan.nodePort }}
-# LAN-only entry for the Kindle (it can't do Cloudflare Access); the app gates
-# proxied requests itself (lan_or_user), so the public hostname stays protected
+# Kindle LAN access; lan_or_user gates proxied requests
 apiVersion: v1
 kind: Service
 metadata:

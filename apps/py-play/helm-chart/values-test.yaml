@@ -10,7 +10,7 @@ envFromSecretList:
 service:
   targetPort: 7999
 lan:
-  nodePort: 30799  # Kindle: http://<pi>:30799/kindle.png
+  nodePort: 30799  # Kindle
 ingress:
   host: play.example.invalid  # no test domain yet
 mailing:

@@ -1,9 +1,4 @@
-"""Home Assistant -> Snapshot for the Kindle lock screen.
-
-Two calls per render: GET /api/states (all entities) and the daily forecast service.
-States failing is a hard error (502, so the Kindle keeps its last image); the
-forecast and any single entity are soft (drawn as "–").
-"""
+"""HA states + daily forecast -> Snapshot. States failing is fatal (502); the rest is soft."""
 
 import logging
 from datetime import date, datetime
@@ -17,14 +12,14 @@ from play.kindle.render import Day, Snapshot
 log = logging.getLogger(__name__)
 
 WEATHER = "weather.forecast_home"
-NUMBERS = {  # Snapshot field -> entity
-    "inside": "sensor.view_plus_temperature",  # Airthings View Plus
+NUMBERS = {
+    "inside": "sensor.view_plus_temperature",
     "humidity": "sensor.view_plus_humidity",
     "voc": "sensor.view_plus_vocs",
     "pm25": "sensor.view_plus_pm2_5",
     "co2": "sensor.vallox_carbon_dioxide",
-    "living": "sensor.smoke_detector_olohuone_temperature",  # Verisure
-    "garage": "sensor.smoke_detector_varasto_temperature",  # Verisure, "Varasto"
+    "living": "sensor.smoke_detector_olohuone_temperature",
+    "garage": "sensor.smoke_detector_varasto_temperature",  # Varasto = garage
     "out_vallox": "sensor.vallox_outdoor_air",
     "out_heatpump": "sensor.cu401b_s_outside_temperature",  # Viessmann
     "ulko_w": "sensor.deltacooutdoor_power",
@@ -34,7 +29,7 @@ SWITCHES = {
     "ulko_on": "switch.deltacooutdoor_socket_1",
     "charger_on": "switch.smart_socket_ip44_socket_1",
 }
-KWH_TODAY = "sensor.electricy_15min_consumption"  # Wh running total, resets at midnight
+KWH_TODAY = "sensor.electricy_15min_consumption"  # Wh, resets at midnight
 VALLOX_PROFILE = "sensor.vallox_current_profile"
 SUN = {"sunrise": "sensor.sun_next_rising", "sunset": "sensor.sun_next_setting"}
 MISSING = {"unknown", "unavailable", "", None}
@@ -64,7 +59,7 @@ def _clock(iso: str | None, now: datetime) -> str | None:
 
 
 def next_days(forecast: list[dict], today: date, tz, n: int = 3) -> list[Day]:
-    """The n entries after today in local time (met.no's daily list starts with today)."""
+    # met.no's list starts with today
     days = []
     for f in forecast:
         try:

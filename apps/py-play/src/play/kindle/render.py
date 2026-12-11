@@ -1,9 +1,6 @@
-"""Kindle lock screen: 758x1024 8-bit grayscale PNG (Paperwhite 2, 16 grays).
+"""Kindle lock screen PNG from a Snapshot; None values draw as "–".
 
-Pure drawing from a `Snapshot`; `ha.py` fills it. Any value may be None (HA entity
-unknown/unavailable) and is drawn as "–".
-
-Preview without HA: uv run python -m play.kindle.render out.png
+Preview: uv run python -m play.kindle.render out.png
 """
 
 import math
@@ -19,22 +16,22 @@ W, H = 758, 1024
 BLACK, DARK, MID, LIGHT, WHITE = 0, 85, 153, 221, 255
 FONTS = Path(__file__).with_name("fonts")
 SS = 4  # icon supersampling
-M = 40  # page margin
+M = 40
 NA = "–"
 
 
 @dataclass
 class Day:
-    label: str  # "Sat"
-    condition: str | None  # met.no condition, e.g. "snowy"
+    label: str
+    condition: str | None
     low: float | None
     high: float | None
 
 
 @dataclass
 class Snapshot:
-    date: str  # "Friday, 11 December"
-    as_of: str  # "19:45"
+    date: str
+    as_of: str
     sunrise: str | None = None
     sunset: str | None = None
     inside: float | None = None
@@ -57,7 +54,7 @@ class Snapshot:
     kindle_batt: int | None = None
 
 
-# Airthings-style bands (approximate)
+# approx. Airthings bands
 LEVELS = {
     "rh": lambda v: "good" if 30 <= v <= 60 else "fair" if 25 <= v <= 70 else "poor",
     "voc": lambda v: "good" if v < 250 else "fair" if v < 2000 else "poor",
@@ -81,7 +78,7 @@ def tw(d, s, size, bold=False):
 
 
 def _r(v, nd):
-    return round(v, nd) + 0.0  # -0.04 -> "0.0", not "-0.0"
+    return round(v, nd) + 0.0  # no -0.0
 
 
 def deg(t):
@@ -96,7 +93,6 @@ def watts(w):
     return f"{w / 1000:.1f} kW" if w >= 1000 else f"{w:.0f} W"
 
 
-# --- icons: drawn as masks, pasted in any gray --------------------------------
 @lru_cache(maxsize=64)
 def _mask(size, draw):
     s = size * SS
@@ -128,8 +124,6 @@ def _sun(d, cx, cy, r, fill):
 
 @lru_cache
 def weather_icon(kind):
-    """met.no condition -> mask drawer; unknown kinds draw a plain cloud."""
-
     def draw(d, s):
         if kind == "sunny":
             _sun(d, s / 2, s / 2, s * 0.22, 255)
@@ -179,7 +173,7 @@ def sofa(d, s):
         [s * 0.74, s * 0.42, s * 0.96, s * 0.8], radius=s * 0.07, fill=255
     )
     d.rectangle([s * 0.2, s * 0.6, s * 0.8, s * 0.8], fill=255)
-    g = s * 0.035  # gaps between cushion, arms and seat
+    g = s * 0.035
     d.line([s * 0.26 + g, s * 0.6, s * 0.74 - g, s * 0.6], fill=0, width=int(g * 1.4))
     d.line(
         [s * 0.26 + g / 2, s * 0.48, s * 0.26 + g / 2, s * 0.8], fill=0, width=int(g)
@@ -214,7 +208,6 @@ def bolt(d, s):
 
 
 def fan(d, s):
-    """Air flow: three strokes, top curls up, bottom curls down."""
     w = int(s * 0.09)
     d.line([s * 0.06, s * 0.36, s * 0.66, s * 0.36], fill=255, width=w)
     d.arc([s * 0.54, s * 0.12, s * 0.78, s * 0.36 + w / 2], 180, 450, fill=255, width=w)
@@ -268,7 +261,6 @@ def car(d, s):
         d.ellipse([s * (cx - 0.11), s * 0.65, s * (cx + 0.11), s * 0.87], fill=255)
 
 
-# --- blocks -------------------------------------------------------------------
 def rule(d, y, strong=False):
     d.line([M, y, W - M, y], fill=BLACK if strong else LIGHT, width=3 if strong else 2)
 
@@ -289,7 +281,6 @@ def chip(d, x, y, level, size=18):
 
 def hero(img, d, s, y):
     text(d, (M - 10, y), deg(s.inside), 190, bold=True)
-    # secondary temps: value then icon, right-aligned, grey
     for i, (draw, val) in enumerate([(sofa, s.living), (garage, s.garage)]):
         yy = y + 18 + i * 92
         icon(img, draw, W - M - 54, yy - 2, 54, fill=DARK)
@@ -315,7 +306,6 @@ def air_row(d, s, y):
 
 
 def outlook(img, d, s, y, isz=80):
-    """Now (Vallox / heat pump outdoor) first, then the next 3 days."""
     first = 228
     rest = (W - 2 * M - first) / 3
     cx = M + first / 2
@@ -343,7 +333,6 @@ def pill_w(d, label, bold, size=21):
 
 
 def pill(img, d, x, y, draw, label, on, strong=False, size=21, h=40):
-    """Icon + label. Filled black when on; grey outline when off."""
     isz = 24
     w = pill_w(d, label, on or strong, size)
     box = [x, y, x + w, y + h]
@@ -375,7 +364,6 @@ def socket_label(on, w):
 
 
 def status(img, d, s, y):
-    """Icon pills on the left (Vallox profile, Ulko, car charger), today's kWh on the right."""
     k = NA if s.kwh_today is None else f"{s.kwh_today:.1f} kWh"
     text(d, (W - M, y + 37), k, 40, bold=True, fill=DARK, anchor="ra")
     kx = W - M - tw(d, k, 40, True) - 42
@@ -390,7 +378,7 @@ def status(img, d, s, y):
     for draw, label, on, strong in pills:
         if (
             x > M and x + pill_w(d, label, on or strong) > kx - 16
-        ):  # wrap, don't overlap
+        ):  # wrap before the kWh
             x, py = M, py + 48
         x += pill(img, d, x, py, draw, label, on, strong) + 10
 
@@ -421,7 +409,7 @@ def png(s: Snapshot) -> bytes:
 
 
 def sample(**overrides) -> Snapshot:
-    """Real values from 2026-12-11 19:45, for previews and tests."""
+    # real values, 2026-12-11 19:45
     s = Snapshot(
         date="Friday, 11 December",
         as_of="19:45",

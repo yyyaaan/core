@@ -6,8 +6,7 @@ Private routes accept, in order:
 - locally: ALLOW_LOCAL_AUTH=true LOCAL_AUTH_EMAIL=t@t.dev uv run play-dev
 Unset ACCESS_TEAM_DOMAIN / ACCESS_AUD / INTERNAL_TOKEN disable that path (fail closed).
 
-LAN routes (`lan_or_user`) are open to direct calls, i.e. the Kindle via the NodePort,
-and fall back to `require_user` for anything that came through Traefik or Cloudflare.
+`lan_or_user`: direct (NodePort) calls pass; proxied ones need `require_user`.
 """
 
 import asyncio
@@ -75,8 +74,7 @@ async def require_user(
     raise HTTPException(401, "Authentication required")
 
 
-# set by Traefik (every Ingress request, incl. the tunnel) or by Cloudflare;
-# a direct NodePort call has none, and a LAN client adding one only locks itself out
+# always added by Traefik or Cloudflare, never by a direct NodePort call
 PROXY_HEADERS = (
     "x-forwarded-for",
     "x-forwarded-host",

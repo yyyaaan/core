@@ -78,7 +78,7 @@ else
 	fi
 fi
 
-# battery % rides along as ?batt= for py-play's footer (ignored by static hosts)
+# battery % for py-play's footer
 BATT=`lipc-get-prop com.lab126.powerd battLevel 2>/dev/null`
 case "$IMAGE_URI" in *\?*) SEP="&" ;; *) SEP="?" ;; esac
 FETCH_URI="$IMAGE_URI${BATT:+${SEP}batt=$BATT}"

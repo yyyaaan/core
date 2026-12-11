@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     frigate_url: str = "http://frigate-service.home-internal.svc.cluster.local:5000"
 
-    # Kindle lock screen (HA_TOKEN from the play-credentials secret)
+    # Kindle (HA_TOKEN from play-credentials)
     ha_url: str = "http://ha-service.home-internal.svc.cluster.local:8123"
     ha_token: SecretStr = SecretStr("")
 

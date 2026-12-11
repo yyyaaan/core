@@ -29,9 +29,7 @@ def _image(data: bytes) -> Image.Image:
             ulko_on=True,
             ulko_w=45,
         ),
-        render.Snapshot(
-            date="Friday, 11 December", as_of="19:45"
-        ),  # everything missing
+        render.Snapshot(date="Friday, 11 December", as_of="19:45"),  # all missing
     ],
 )
 def test_render_size_and_mode(snap):
@@ -63,7 +61,7 @@ STATES = {
     "weather.forecast_home": "cloudy",
 }
 
-FORECAST = [  # met.no daily: first entry is today
+FORECAST = [  # starts with today
     {
         "datetime": "2026-12-11T10:00:00+00:00",
         "condition": "cloudy",

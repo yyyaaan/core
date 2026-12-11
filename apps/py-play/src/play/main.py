@@ -78,7 +78,7 @@ async def water_jpg():
 async def kindle_png(
     batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
 ):
-    """Kindle lock screen from live HA states; `batt` is the Kindle's battery %."""
+    """Kindle lock screen; `batt` = Kindle battery %."""
     try:
         snap = await fetch_snapshot(datetime.now(get_settings().zone))
     except HAConfigError as exc:
