@@ -15,3 +15,5 @@ to-device/extensions/MRInstaller/
 samples/*.png
 # Device dumps (may contain SSID/MAC)
 /kindle-lipc*.txt
+# HA dumps (home layout, entity names)
+/ha-*

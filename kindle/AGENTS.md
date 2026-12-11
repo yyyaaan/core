@@ -40,6 +40,7 @@ Until py-play serves it, Online Screensaver fetches a static test image from HA:
 | `to-device/extensions/onlinescreensaver/` | Our edited copy of the poja1993 fork. `bin/config.sh` holds the URL and schedule |
 | `to-device/mrpackages/`, `to-device/extensions/MRInstaller/` | Vendor packages, gitignored. Re-download them (see Packages) |
 | `samples/make_test_png.py` | Generates 758×1024 8-bit grayscale test screensavers. Output PNGs are gitignored |
+| `design/lockscreen.py` | Settled lock screen layout with a snapshot of real values, the reference for py-play's renderer. Writes `samples/lockscreen*.png` |
 
 Vendor downloads are unpacked in `kindle/` while working, then deleted once the needed files are in `to-device/`.
 
@@ -83,7 +84,7 @@ Done:
 
 Next on the Kindle:
 - [x] Timer wakes work and follow the schedule (night of 2026-12-10)
-- [x] UI-wake fix confirmed 2026-12-11: every timer wake downloads in about 4 s (one miss at 13:22, cause unknown)
+- [x] Auto-refresh confirmed 2026-12-11: each timer wake reaches the network in 3–4 s, downloads on the first try and returns to the screensaver
 
 Next on the server:
 - [ ] py-play `kindle` module: `/kindle.png` + LAN NodePort + HA token Secret
@@ -132,8 +133,14 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 
 ## Server side (py-play)
 
-- `/kindle.png`: 758×1024 8-bit grayscale, drawn with Pillow; `samples/make_test_png.py` is the layout prototype. Data from HA's REST API (`GET /api/states/<entity>`) with a long-lived token as a k8s Secret via `infra/credentials` (never in values). The Kindle can pass `?batt=<n>` so py-play draws it and forwards it to HA, replacing the `WEBHOOKADR` route.
-- Content for a 15-min refresh: outdoor temp and weather, indoor temps, open doors and windows, spot price, water meter, Kindle battery. Entity IDs still to collect.
+- `/kindle.png`: 758×1024 8-bit grayscale, drawn with Pillow; `design/lockscreen.py` is the layout prototype (port it, don't redesign). Data from HA's REST API (`GET /api/states/<entity>`, daily forecast via `POST /api/services/weather/get_forecasts?return_response`) with a long-lived token, `HA_TOKEN` in `infra/credentials/play.env` (reaches the cluster as the `play-credentials` Secret; never in values). The Kindle can pass `?batt=<n>` so py-play draws it and forwards it to HA, replacing the `WEBHOOKADR` route.
+- Lock screen, top to bottom (each entity is also noted in `design/lockscreen.py`):
+  - Header: date; next sunrise/sunset (`sensor.sun_next_rising`, `sensor.sun_next_setting`, UTC timestamps).
+  - Hero: inside temp (Airthings `sensor.view_plus_temperature`); beside it, small with icons, living room and garage (Verisure smoke detectors `sensor.smoke_detector_olohuone_temperature`, `sensor.smoke_detector_varasto_temperature`; "Varasto" is the garage).
+  - Air row with good/fair/poor chips: humidity, VOC, PM2.5 (`sensor.view_plus_humidity`, `_vocs`, `_pm2_5`), CO₂ (`sensor.vallox_carbon_dioxide`).
+  - Weather row: "Now" = today's icon (`weather.forecast_home`) and Vallox / heat pump outdoor (`sensor.vallox_outdoor_air` / `sensor.cu401b_s_outside_temperature`, the Viessmann), then 3 days with icon and min/max.
+  - Bottom: unlabelled icon pills on the left (grey outline when off, filled black with watts when on): air-flow icon + Vallox profile (`sensor.vallox_current_profile`), plug = Ulko (`switch.deltacooutdoor_socket_1`, watts from `sensor.deltacooutdoor_power` when on), car = car charger (`switch.smart_socket_ip44_socket_1`, `sensor.smart_socket_ip44_power`); on the right ⚡ kWh today (`sensor.electricy_15min_consumption`, a Wh running total that resets at midnight).
+  - Not on screen by choice: spot price, weather trend graphs, temperature charts (flat most days), device battery warnings (the Kindle's own battery stays in the footer).
 - Exposure: a NodePort for LAN access (the Kindle can't do Cloudflare Access). Anything on the LAN can read the image and trigger actions, same as HA webhooks with `local_only`. Keep the public hostname behind Access.
 - Follow the root rules: ship through a PR and ArgoCD, never `helm upgrade` from here.
 
@@ -154,7 +161,7 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 
 ## Open decisions
 
-- Entities for the display, and which lights/scenes get panel tiles.
+- Which lights/scenes get panel tiles.
 - Mounting orientation and the day/night refresh schedule.
 
 ## References
