@@ -30,7 +30,7 @@ Kindle PW2
                                     from /dev/input, POST actions, refresh, resume, sleep  ← not built yet
 ```
 
-Until py-play is deployed and `IMAGE_URI` points at `http://192.168.4.81:30799/kindle.png`, Online Screensaver fetches a static test image from HA: `http://192.168.4.81:8123/local/kindle/kindle-test.png`, which is `/mnt/kingston/home/config/ha/www/kindle/kindle-test.png` on the Pi (HA's `/config` hostPath, see `infra/helm-chart/values.yaml`). `/local/` needs no login, so put nothing but screensaver images there.
+Online Screensaver fetches `http://192.168.4.81:30799/kindle.png` (py-play). For debugging without py-play, point `IMAGE_URI` at the static test image on HA instead: `http://192.168.4.81:8123/local/kindle/kindle-test.png`, which is `/mnt/kingston/home/config/ha/www/kindle/kindle-test.png` on the Pi (HA's `/config` hostPath, see `infra/helm-chart/values.yaml`). `/local/` needs no login, so put nothing but screensaver images there.
 
 ## Layout
 
@@ -70,7 +70,7 @@ All from NiLuJe's snapshots thread, first post: https://www.mobileread.com/forum
 
 Never put the uninstall `.bin` files in `mrpackages/`. Install all at once: copy `to-device/` to the Kindle, eject, type `;log mrpi` in the search bar.
 
-## Status (2026-12-10)
+## Status (2026-12-11)
 
 Done:
 - [x] Jailbreak, KOReader, KTerm
@@ -86,9 +86,10 @@ Next on the Kindle:
 - [x] Auto-refresh confirmed 2026-12-11: each timer wake reaches the network in 3–4 s, downloads on the first try and returns to the screensaver
 
 Next on the server:
-- [x] py-play `kindle` module: `/kindle.png` + LAN NodePort 30799 + `HA_TOKEN` (2026-12-11, tested against live HA from the devcontainer; image build and NodePort not yet verified)
-- [ ] Before syncing the new image: `task infra:secrets` on the host, so `play-credentials` has `HA_TOKEN` (env is read at pod start; without it `/kindle.png` is 503)
-- [ ] After deploy: `curl -s -o /dev/null -w '%{http_code}' https://play.yan.fi/kindle.png` must be 401 (public path closed), and `curl -o /tmp/k.png 'http://192.168.4.81:30799/kindle.png?batt=50'` from the Mac, then point `IMAGE_URI` at it and copy the extension (its `update.sh` already appends `?batt=`)
+- [x] py-play `kindle` module: `/kindle.png` + LAN NodePort 30799 + `HA_TOKEN` (deployed 2026-12-11, #118)
+- [x] Verified after deploy: `https://play.yan.fi/kindle.png` is 401 (public path closed), `http://192.168.4.81:30799/kindle.png?batt=50` returns the image. `HA_TOKEN` reaches the pod via `task infra:secrets` (env is read at pod start; without it `/kindle.png` is 503)
+- [x] `IMAGE_URI` points at py-play (`config.sh`)
+- [ ] On the Kindle: copy the extension (`config.sh`, `update.sh` with `?batt=`), run Update now, check the lock screen shows live data and the battery
 - [ ] Wake panel: py-play panel/actions, then the Kindle-side daemon
 
 ## Online Screensaver notes
