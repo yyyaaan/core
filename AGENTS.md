@@ -12,6 +12,7 @@ Personal monorepo (private project): Python + Rust services and the Helm/ArgoCD 
 | `packages/py-scout/` | CLI price scans through the user's own Chrome over CDP (Marriott first). Not deployed. See `packages/py-scout/AGENTS.md` |
 | `crates/rs-y-one/` | Rust learning project (tokio, serde, anyhow) |
 | `infra/` | Platform Helm chart, ArgoCD app-of-apps, cluster bootstrap, Cloudflare config as code (`infra/terraform/`). See `infra/AGENTS.md` |
+| `kindle/` | Kindle Paperwhite 2 as a Home Assistant e-ink panel: files copied to the device, test image generator. Not deployed by CI. See `kindle/AGENTS.md` |
 
 Naming: `py-*` for Python, `rs-*` for Rust. Every deployable app owns a `helm-chart/`.
 

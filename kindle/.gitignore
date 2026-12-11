@@ -1,0 +1,19 @@
+# Vendor packages: re-download from NiLuJe's snapshots thread (see AGENTS.md)
+to-device/mrpackages/
+to-device/extensions/MRInstaller/
+# Vendor downloads and unpacked folders while working
+*.tar.xz
+/KUAL-*/
+/kual-mrinstaller-*/
+/kindle-python-*/
+/Python/
+/ScreenSavers/
+/USBNetwork/
+/onlinescreensaver-master/
+/MRInstaller-Kindle-Version/
+# Generated test images and NiLuJe's linkss image
+samples/*.png
+# Device dumps (may contain SSID/MAC)
+/kindle-lipc*.txt
+# HA dumps (home layout, entity names)
+/ha-*
