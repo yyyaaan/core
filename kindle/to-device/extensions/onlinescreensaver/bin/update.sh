@@ -35,24 +35,39 @@ if [ 0 -eq `lipc-get-prop com.lab126.cmd wirelessEnable` ]; then
 	DISABLE_WIFI=1
 fi
 
-# wait for network to be up
-TIMER=${NETWORK_TIMEOUT}     # number of seconds to attempt a connection
-CONNECTED=0                  # whether we are currently connected
-while [ 0 -eq $CONNECTED ]; do
-	# test whether we can ping outside
-	/bin/ping -c 1 $TEST_DOMAIN > /dev/null && CONNECTED=1
+# ping until up; $1 = attempts (~1-2 s each)
+wait_for_network () {
+	TRIES=$1
+	while [ $TRIES -gt 0 ]; do
+		/bin/ping -c 1 -W 1 $TEST_DOMAIN > /dev/null 2>&1 && return 0
+		TRIES=$(($TRIES-1))
+		sleep 1
+	done
+	return 1
+}
 
-	# if we can't, checkout timeout or sleep for 1s
-	if [ 0 -eq $CONNECTED ]; then
-		TIMER=$(($TIMER-1))
-		if [ 0 -eq $TIMER ]; then
-			logger "No internet connection after ${NETWORK_TIMEOUT} seconds, aborting."
-			break
-		else
-			sleep 1
-		fi
+wifi_state () {
+	echo "wirelessEnable=`lipc-get-prop com.lab126.cmd wirelessEnable 2>&1` cmState=`lipc-get-prop com.lab126.wifid cmState 2>&1`"
+}
+
+# timer wakes leave Wi-Fi down; keep powerd from suspending while we reconnect
+OUT=`lipc-set-prop -i com.lab126.powerd deferSuspend 120 2>&1` || logger "deferSuspend failed: $OUT"
+
+CONNECTED=0
+if wait_for_network 10; then
+	CONNECTED=1
+else
+	logger "No network after wake ($(wifi_state)), restarting WiFi"
+	lipc-set-prop com.lab126.cmd wirelessEnable 0
+	sleep 2
+	lipc-set-prop com.lab126.cmd wirelessEnable 1
+	if wait_for_network ${NETWORK_TIMEOUT}; then
+		CONNECTED=1
+		logger "Network back after WiFi restart"
+	else
+		logger "No internet connection after WiFi restart, aborting ($(wifi_state))"
 	fi
-done
+fi
 
 if [ 1 -eq $CONNECTED ]; then
 	if curl -kl $IMAGE_URI -o $TMPFILE; then
