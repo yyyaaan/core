@@ -152,7 +152,7 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 - After closing to the screensaver (power or idle), the daemon fetches `/kindle.png` into `bg_ss00.png` and redraws it, so the lock screen shows what the panel changed. Best effort: if Wi-Fi is already off, the old image stays until the next timer refresh.
 - Timer wakes: Online Screensaver's `update.sh` touches `/tmp/wakepanel.skip` around its `wakeUp` … `powerButton`, and the daemon skips wakes while the flag is under 3 min old.
 - Touch: the device with `ABS_MT_POSITION_X` in `/proc/bus/input/devices` (override `WAKEPANEL_DEV`), scaled by its `EVIOCGABS` range. On the PW2 it is `/dev/input/event1`, multitouch, ranges 0–757 × 0–1023 (already screen pixels, no swap/flip), and it reports each lift twice (`ABS_MT_TRACKING_ID -1`, `BTN_TOUCH 0`), so a lift only counts after a press. If taps land in the wrong place, `wakepanel.py touch-test` prints mapped coordinates; fix with `WAKEPANEL_TOUCH=swap,flipx,flipy`.
-- Run: KUAL → Wake panel → Start (background, until reboot) or Start at boot (upstart job `wakepanel`, respawns). Log `/tmp/wakepanel.log`. Testing over SSH: `bin/run.sh show` opens the panel immediately.
+- Run: KUAL → Wake panel → Start (background, until reboot) or Start at boot (upstart job `wakepanel`, respawns). Log `/tmp/wakepanel.log`. Testing over SSH: `bin/run.sh show` opens the panel immediately. Upstart's `start`/`stop` aren't on the SSH PATH; restart the boot job with new code via `ssh kindle 'PATH=$PATH:/sbin:/usr/sbin; stop wakepanel; start wakepanel'` (verified 2026-12-11), or `kill $(cat /tmp/wakepanel.lock)` and upstart respawns it.
 
 ## Gotchas
 

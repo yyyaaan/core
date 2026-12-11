@@ -1,4 +1,5 @@
 #!/bin/sh
+PATH=$PATH:/sbin:/usr/sbin  # upstart start/stop; not on an SSH PATH
 stop wakepanel 2>/dev/null
 PID=`cat /tmp/wakepanel.lock 2>/dev/null`
 # only if that pid is still the daemon (pids get reused)
