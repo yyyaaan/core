@@ -26,8 +26,8 @@ apps/py-play  (kindle module, src/play/kindle/)
         ▼
 Kindle PW2
    Online Screensaver: wakes via powerd rtcWakeup, GET /kindle.png → linkss/screensavers/bg_ss00.png, sleeps
-   Wake panel (Python 3.9 + FBInk): on wake, pause the Kindle UI, draw panel, read taps
-                                    from /dev/input, POST actions, refresh, resume, sleep  ← not built yet
+   Wake panel (extensions/wakepanel, Python 3.9 + FBInk): on wake, pause the Kindle UI, draw panel,
+                                    read taps from /dev/input, POST actions, redraw, resume, sleep
 ```
 
 Online Screensaver fetches `http://192.168.4.81:30799/kindle.png` (py-play). For debugging without py-play, point `IMAGE_URI` at the static test image on HA instead: `http://192.168.4.81:8123/local/kindle/kindle-test.png`, which is `/mnt/kingston/home/config/ha/www/kindle/kindle-test.png` on the Pi (HA's `/config` hostPath, see `infra/helm-chart/values.yaml`). `/local/` needs no login, so put nothing but screensaver images there.
@@ -38,6 +38,7 @@ Online Screensaver fetches `http://192.168.4.81:30799/kindle.png` (py-play). For
 |---|---|
 | `to-device/` | Mirror of the Kindle's USB root (`/mnt/us`). Copy steps and the list of changes to vendor files are in `to-device/README.md` |
 | `to-device/extensions/onlinescreensaver/` | Our edited copy of the poja1993 fork. `bin/config.sh` holds the URL and schedule |
+| `to-device/extensions/wakepanel/` | Our wake panel daemon: `bin/wakepanel.py` (settings at the top), KUAL start/stop, upstart job for boot |
 | `to-device/mrpackages/`, `to-device/extensions/MRInstaller/` | Vendor packages, gitignored. Re-download them (see Packages) |
 | `samples/make_test_png.py` | Generates 758×1024 8-bit grayscale test screensavers. Output PNGs are gitignored |
 
@@ -92,7 +93,8 @@ Next on the server:
 - [ ] On the Kindle: copy the extension (`config.sh`, `update.sh` with `?batt=`), run Update now, check the lock screen shows live data and the battery
 - [x] Wake panel layout settled 2026-12-11 (layout A); py-play `panel.png` / `panel.json` / `action` built, not yet deployed
 - [ ] Deploy: add `KINDLE_PANEL_KEY` to `play.env`, `task infra:secrets`, merge, sync
-- [ ] Kindle-side wake panel daemon
+- [x] Wake panel server side deployed and tested (#120)
+- [ ] Wake panel daemon: written, not yet run on the device (touch axes, lipc event names, FBInk flags to confirm)
 
 ## Online Screensaver notes
 
@@ -153,10 +155,12 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 - Left out by choice: All lights off, outdoor lights, alarm (needs a PIN), siren, camera switches. Step bars instead of drag sliders (e-ink can't redraw while dragging). Scenes and blinds are stateless, so the daemon gives the tap feedback.
 - TVs: the Samsungs expose only turn_off in HA (no Wake-on-LAN set up), so the server sends turn_off when on and turn_on when off; turn_on returns 502 until HA can wake them.
 - Daemon rule: toggles and the Vallox pill are not idempotent, so never retry an action POST and ignore taps until the redraw lands.
-- Trigger: a daemon on the Kindle waits for the screensaver to end (`lipc-wait-event com.lab126.powerd outOfScreenSaver`).
-- While active: pause the Kindle UI (`killall -STOP cvm`, as kindle-dash does), draw `/kindle/panel.png` with FBInk, read taps from `/dev/input/eventX`, map them to tiles using the layout JSON, `POST /kindle/action/<name>`, and redraw.
-- Exit after 30–60 s idle or a power press: resume the UI (`killall -CONT cvm`) and let it sleep.
-- Fallback with no daemon: a KUAL menu calling the same `/kindle/action/<name>` with `curl`.
+- Daemon (`wakepanel.py`): listens to `lipc-wait-event -m com.lab126.powerd outOfScreenSaver,goingToScreenSaver` (restarted if it exits). On wake: `killall -STOP cvm`, grab the touchscreen (`EVIOCGRAB`, so the paused UI doesn't replay the taps later), draw the last panel from `/tmp/wakepanel.png` at once, then fetch a fresh one, retrying every 1.5 s while Wi-Fi comes up. Tap: black fill on the tile (FBInk `--cls`, DU waveform), one POST, redraw 1 s later, taps ignored until then.
+- Exits: power press (`goingToScreenSaver`) → ungrab + `killall -CONT cvm`, the Kindle shows the screensaver; 45 s without taps → the same, then `powerd powerButton 1`; tap the header (y < 90, the "Home" title) → resume and open the Kindle home screen (the way to KUAL and books). A `finally` and the SIGTERM handler always resume `cvm`; `stop.sh` also sends `CONT` in case.
+- Timer wakes: Online Screensaver's `update.sh` touches `/tmp/wakepanel.skip` around its `wakeUp` … `powerButton`, and the daemon skips wakes while the flag is under 3 min old.
+- Touch: the device with `ABS_MT_POSITION_X` in `/proc/bus/input/devices` (override `WAKEPANEL_DEV`), scaled by its `EVIOCGABS` range. If taps land in the wrong place, `wakepanel.py touch-test` prints mapped coordinates; fix with `WAKEPANEL_TOUCH=swap,flipx,flipy`.
+- Run: KUAL → Wake panel → Start (background, until reboot) or Start at boot (upstart job `wakepanel`, respawns). Log `/tmp/wakepanel.log`. Testing over SSH: `bin/run.sh show` opens the panel immediately.
+- Fallback with no daemon: a KUAL menu calling `/kindle/action/<name>` with `curl` (not built).
 
 ## Gotchas
 
@@ -164,7 +168,9 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 - The screensaver takes no touch input; controls work only after waking the Kindle.
 - The jailbreak blocks updates. Don't factory reset; after any reset, reinstall the hotfix, then KUAL.
 - macOS leaves `._*` and `.DS_Store` on the drive: copy with `rsync --exclude '._*' --exclude .DS_Store`, then `dot_clean -m /Volumes/Kindle`.
-- The HA long-lived token stays on the server. The Kindle only knows py-play URLs.
+- The HA long-lived token stays on the server. The Kindle only knows py-play URLs and the panel key.
+- Wake panel stuck with the UI frozen: `killall -CONT cvm` over SSH, or hold power ~40 s. If it breaks at boot, delete `extensions/wakepanel/bin/wakepanel.py` over USB.
+- With KOReader in front, KOReader may hold the touchscreen grab; the wake panel is meant for the stock UI.
 
 ## Open decisions
 

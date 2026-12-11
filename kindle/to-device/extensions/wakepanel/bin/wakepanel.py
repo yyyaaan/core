@@ -1,0 +1,383 @@
+"""Kindle wake panel: on wake, pause the Kindle UI and show py-play's control panel.
+
+Power press -> back to the screensaver; IDLE seconds without taps -> same; tap the
+header -> the normal Kindle UI. Python 3.9 stdlib only (NiLuJe's python3).
+
+  wakepanel.py              daemon (start.sh / upstart)
+  wakepanel.py show         daemon, but open the panel right away (testing over SSH)
+  wakepanel.py touch-test   print mapped taps for 30 s, to check the touch axes
+"""
+
+import fcntl
+import json
+import logging
+import os
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+
+BASE = "http://192.168.4.81:30799"
+HERE = os.path.dirname(os.path.abspath(__file__))
+KEY_FILE = os.path.join(HERE, "..", "key")  # KINDLE_PANEL_KEY, not in git
+FBINK = "/mnt/us/usbnet/bin/fbink"
+PNG = "/tmp/wakepanel.png"  # last panel, drawn instantly on the next wake
+LOCK = "/tmp/wakepanel.lock"
+SKIP_FLAG = "/tmp/wakepanel.skip"  # set by onlinescreensaver during its timer wakes
+IDLE = 45
+HEADER_Y = 90  # taps above this leave to the Kindle UI
+SETTLE = 1.0  # s between an action and the redraw, so HA shows the new state
+W, H = 758, 1024
+TOUCH = os.environ.get("WAKEPANEL_TOUCH", "")  # e.g. "swap,flipx" if taps land wrong
+
+EV = struct.Struct("llHHi")  # struct input_event, native longs (32-bit on the Kindle)
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+ABS_X, ABS_Y, MT_X, MT_Y, MT_ID = 0x00, 0x01, 0x35, 0x36, 0x39
+BTN_TOUCH = 0x14A
+EVIOCGRAB = 0x40044590
+
+
+def EVIOCGABS(axis):
+    return 0x80184540 + axis
+
+
+log = logging.getLogger("wakepanel")
+
+
+def sh(*cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("%s: %r", cmd[0], exc)
+        return False
+    if r.returncode:
+        log.warning("%s -> %s: %s", cmd, r.returncode, (r.stderr or r.stdout).strip())
+    return r.returncode == 0
+
+
+def fbink(*args):
+    return sh(FBINK, "-q", *args)
+
+
+def in_screensaver():
+    r = subprocess.run(
+        ["lipc-get-prop", "com.lab126.powerd", "status"], capture_output=True, text=True
+    )
+    return "Screen Saver" in r.stdout
+
+
+def find_touch():
+    # the input device with ABS_MT_POSITION_X in /proc/bus/input/devices
+    dev, block = None, []
+    with open("/proc/bus/input/devices") as f:
+        for line in f.read().splitlines() + [""]:
+            if line:
+                block.append(line)
+                continue
+            handlers = [
+                w for b in block if b.startswith("H: Handlers=") for w in b[12:].split()
+            ]
+            for b in block:
+                if b.startswith("B: ABS="):
+                    bits = int("".join(w.zfill(8) for w in b[7:].split()), 16)
+                    ev = [h for h in handlers if h.startswith("event")]
+                    if bits >> MT_X & 1 and ev:
+                        dev = "/dev/input/" + ev[0]
+            block = []
+            if dev:
+                return dev
+    raise SystemExit("no multitouch input device found")
+
+
+class Touch:
+    """Taps scaled to screen pixels; grab() hides them from the UI."""
+
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        self.mt = self._range(MT_X) is not None
+        self.rx = self._range(MT_X if self.mt else ABS_X)
+        self.ry = self._range(MT_Y if self.mt else ABS_Y)
+        self.x = self.y = None
+        self.up = False
+        self.grabbed = False
+        log.info("touch %s mt=%s x=%s y=%s", path, self.mt, self.rx, self.ry)
+
+    def _range(self, axis):
+        buf = bytearray(24)
+        try:
+            fcntl.ioctl(self.fd, EVIOCGABS(axis), buf)
+        except OSError:
+            return None
+        _, lo, hi = struct.unpack("6i", buf)[:3]
+        return (lo, hi) if hi > lo else None
+
+    def grab(self, on):
+        if on != self.grabbed:
+            try:
+                fcntl.ioctl(self.fd, EVIOCGRAB, 1 if on else 0)
+                self.grabbed = on
+            except OSError as exc:
+                log.warning("grab %s: %r", on, exc)
+        if on:
+            self.drain()
+
+    def drain(self):
+        while self.taps():
+            pass
+
+    def taps(self):
+        """Read what's queued; return the taps (finger lifted) as screen (x, y)."""
+        out = []
+        while True:
+            try:
+                data = os.read(self.fd, EV.size * 64)
+            except BlockingIOError:
+                return out
+            for i in range(0, len(data) - EV.size + 1, EV.size):
+                _, _, typ, code, val = EV.unpack_from(data, i)
+                if typ == EV_ABS and code in (MT_X, ABS_X):
+                    self.x = val
+                elif typ == EV_ABS and code in (MT_Y, ABS_Y):
+                    self.y = val
+                elif (typ == EV_ABS and code == MT_ID and val == -1) or (
+                    typ == EV_KEY and code == BTN_TOUCH and val == 0
+                ):
+                    self.up = True
+                elif typ == EV_SYN and self.up:
+                    self.up = False
+                    if self.x is not None and self.y is not None:
+                        out.append(self._scale(self.x, self.y))
+
+    def _scale(self, x, y):
+        (x0, x1), (y0, y1) = self.rx or (0, W - 1), self.ry or (0, H - 1)
+        if "swap" in TOUCH:
+            (x, x0, x1), (y, y0, y1) = (y, y0, y1), (x, x0, x1)
+        sx = (x - x0) * W // (x1 - x0 + 1)
+        sy = (y - y0) * H // (y1 - y0 + 1)
+        if "flipx" in TOUCH:
+            sx = W - 1 - sx
+        if "flipy" in TOUCH:
+            sy = H - 1 - sy
+        return sx, sy
+
+
+class Panel:
+    def __init__(self, touch):
+        self.touch = touch
+        self.key = open(KEY_FILE).read().strip()
+        self.targets = {}
+        self.active = False
+        self.last_tap = 0.0
+        self.refresh_at = None  # when to fetch + redraw next; None = nothing pending
+        self.busy_until = 0.0  # ignore taps until the redraw after an action
+
+    # --- HTTP
+
+    def fetch_targets(self):
+        with urllib.request.urlopen(BASE + "/kindle/panel.json", timeout=3) as r:
+            self.targets = json.load(r)["targets"]
+
+    def fetch_png(self):
+        batt = subprocess.run(
+            ["lipc-get-prop", "com.lab126.powerd", "battLevel"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        url = BASE + "/kindle/panel.png" + ("?batt=" + batt if batt.isdigit() else "")
+        with urllib.request.urlopen(url, timeout=4) as r:
+            data = r.read()
+        with open(PNG + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(PNG + ".tmp", PNG)
+
+    def post(self, name):
+        req = urllib.request.Request(
+            BASE + "/kindle/action/" + name,
+            data=b"",
+            method="POST",
+            headers={"X-Panel-Key": self.key},
+        )
+        with urllib.request.urlopen(req, timeout=6) as r:
+            return r.status
+
+    # --- states
+
+    def open(self):
+        flag_age = (
+            time.time() - os.path.getmtime(SKIP_FLAG)
+            if os.path.exists(SKIP_FLAG)
+            else None
+        )
+        if flag_age is not None and flag_age < 180:
+            log.info("timer wake, not opening")
+            return
+        sh("killall", "-STOP", "cvm")
+        self.touch.grab(True)
+        self.active = True
+        self.last_tap = time.time()
+        if os.path.exists(PNG):
+            fbink("-f", "-g", "file=" + PNG)
+        else:
+            fbink("-c", "-m", "-y", "20", "Loading...")
+        self.refresh_at = time.time()
+        log.info("opened")
+
+    def close(self, then=None):
+        if not self.active:
+            return
+        self.touch.grab(False)
+        sh("killall", "-CONT", "cvm")
+        self.active = False
+        self.refresh_at = None
+        log.info("closed (%s)", then or "power")
+        if then == "sleep" and not in_screensaver():
+            time.sleep(0.5)
+            sh("lipc-set-prop", "-i", "com.lab126.powerd", "powerButton", "1")
+        elif then == "ui":
+            sh(
+                "lipc-set-prop",
+                "com.lab126.appmgrd",
+                "start",
+                "app://com.lab126.booklet.home",
+            )
+
+    def refresh(self):
+        try:
+            if not self.targets:
+                self.fetch_targets()
+            self.fetch_png()
+        except OSError as exc:  # Wi-Fi still coming up after wake
+            log.info("refresh failed: %r", exc)
+            self.refresh_at = time.time() + 1.5
+            return
+        fbink("-g", "file=" + PNG)
+        self.refresh_at = None
+        self.busy_until = 0.0
+        self.touch.drain()  # taps made while busy don't count
+
+    def tap(self, x, y):
+        now = time.time()
+        self.last_tap = now
+        if now < self.busy_until:
+            return
+        if y < HEADER_Y:
+            self.close("ui")
+            return
+        name = next(
+            (
+                n
+                for n, (x0, y0, x1, y1) in self.targets.items()
+                if x0 <= x < x1 and y0 <= y < y1
+            ),
+            None,
+        )
+        if name is None:
+            return
+        x0, y0, x1, y1 = self.targets[name]
+        fbink(
+            "-W",
+            "DU",
+            "-B",
+            "BLACK",
+            "--cls=top=%d,left=%d,width=%d,height=%d" % (y0, x0, x1 - x0, y1 - y0),
+        )
+        self.busy_until = now + 10
+        try:  # never retried: toggles aren't idempotent
+            log.info("action %s -> %s", name, self.post(name))
+            self.refresh_at = time.time() + SETTLE
+        except OSError as exc:
+            log.warning("action %s failed: %r", name, exc)
+            self.refresh_at = time.time()
+
+    # --- loop
+
+    def run(self, show=False):
+        lipc, started, buf = None, 0.0, b""
+        if show:
+            self.open()
+        while True:
+            if lipc is None or lipc.poll() is not None:  # restart if it exits
+                if time.time() - started < 2:
+                    time.sleep(1)  # don't spin if it dies at once
+                lipc = subprocess.Popen(
+                    [
+                        "lipc-wait-event",
+                        "-m",
+                        "com.lab126.powerd",
+                        "outOfScreenSaver,goingToScreenSaver",
+                    ],
+                    stdout=subprocess.PIPE,
+                )
+                started, buf = time.time(), b""
+            out = lipc.stdout.fileno()
+            ready, _, _ = select.select([self.touch.fd, out], [], [], 0.5)
+            if out in ready:
+                chunk = os.read(out, 4096)  # unbuffered: two events may share a read
+                if not chunk:
+                    lipc.wait()
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    self.event(line.decode(errors="replace").split())
+            if self.touch.fd in ready:
+                for x, y in self.touch.taps():
+                    if self.active:
+                        self.tap(x, y)
+            due = self.refresh_at
+            if self.active and due is not None and time.time() >= due:
+                self.refresh()
+            if self.active and time.time() - self.last_tap > IDLE:
+                self.close("sleep")
+
+    def event(self, words):
+        log.info("powerd %s", words)
+        if words and words[0] == "outOfScreenSaver":
+            self.open()
+        elif words and words[0] == "goingToScreenSaver":
+            self.close()
+
+
+def touch_test(touch):
+    touch.grab(True)
+    print("tap the screen; 30 s")
+    end = time.time() + 30
+    try:
+        while time.time() < end:
+            select.select([touch.fd], [], [], 0.5)
+            for x, y in touch.taps():
+                print(x, y)
+    finally:
+        touch.grab(False)
+
+
+def main():
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout
+    )
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    touch = Touch(os.environ.get("WAKEPANEL_DEV") or find_touch())
+    if cmd == "touch-test":
+        return touch_test(touch)
+    lock = open(LOCK, "a")  # "w" would wipe a running instance's pid
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit("already running") from None
+    lock.truncate(0)
+    lock.write(str(os.getpid()))  # stop.sh reads it
+    lock.flush()
+    sh("killall", "-CONT", "cvm")  # a respawn after SIGKILL may find the UI paused
+    panel = Panel(touch)
+    for sig in (signal.SIGTERM, signal.SIGHUP):  # so finally runs on stop
+        signal.signal(sig, lambda *_: sys.exit(0))
+    try:
+        panel.run(show=cmd == "show")
+    finally:  # never leave the Kindle UI frozen
+        panel.close()
+
+
+if __name__ == "__main__":
+    main()
