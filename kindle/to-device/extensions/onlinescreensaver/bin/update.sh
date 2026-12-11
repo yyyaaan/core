@@ -66,6 +66,7 @@ else
 	# in screensaver (timer wake) Wi-Fi never comes back on its own: wake the UI right away
 	if lipc-get-prop com.lab126.powerd status | grep -q "Screen Saver"; then
 		logger "Timer wake, waking UI"
+		touch /tmp/wakepanel.skip  # don't open the wake panel for this wake
 		lipc-set-prop -i com.lab126.powerd wakeUp 1
 		RESLEEP=1
 	fi
@@ -115,7 +116,6 @@ EOF
 					 if [ -n "$WEBHOOKADR" ]; then
                        curl -X POST -k -d "$(generate_post_data)" -H 'Content-Type: application/json' $WEBHOOKADR
                      fi
-                     eips 40 39 "Batt:${batt}%"
                 )
 	else
 		logger "Error updating screensaver"
@@ -129,6 +129,8 @@ fi
 if [ 1 -eq $RESLEEP ]; then
 	logger "Back to screensaver"
 	lipc-set-prop -i com.lab126.powerd powerButton 1
+	sleep 2
+	rm -f /tmp/wakepanel.skip
 fi
 
 # disable wireless if necessary

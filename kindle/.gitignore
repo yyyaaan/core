@@ -15,5 +15,7 @@ to-device/extensions/MRInstaller/
 samples/*.png
 # Device dumps (may contain SSID/MAC)
 /kindle-lipc*.txt
+# Wake panel key (KINDLE_PANEL_KEY)
+to-device/extensions/wakepanel/key
 # HA dumps (home layout, entity names)
 /ha-*

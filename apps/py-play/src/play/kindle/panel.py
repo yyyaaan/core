@@ -340,7 +340,7 @@ def render(s: PanelState) -> Image.Image:
         _pill(img, d, TARGETS[name], draw, shown, bool(on))
 
     d.line([M, H - 58, W - M, H - 58], fill=LIGHT, width=2)
-    text(d, (M, H - 40), "power button to close", 22, fill=DARK)
+    text(d, (M, H - 40), "tap Home for the Kindle · power to sleep", 22, fill=DARK)
     if s.kindle_batt is not None:
         text(d, (W - M, H - 40), f"Kindle {s.kindle_batt}%", 22, fill=DARK, anchor="ra")
     return img
