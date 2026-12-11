@@ -1,5 +1,6 @@
 #!/bin/sh
-stop wakepanel 2>/dev/null
+cd "$(dirname "$0")"
+/bin/sh ./stop.sh
 mntroot rw
 rm -f /etc/upstart/wakepanel.conf
 mntroot ro

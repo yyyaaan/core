@@ -26,6 +26,7 @@ KEY_FILE = os.path.join(HERE, "..", "key")  # KINDLE_PANEL_KEY, not in git
 FBINK = "/mnt/us/usbnet/bin/fbink"
 PNG = "/tmp/wakepanel.png"  # last panel, drawn instantly on the next wake
 LOCK = "/tmp/wakepanel.lock"
+PAUSED = "/tmp/wakepanel.paused"  # exists while we hold cvm stopped
 SKIP_FLAG = "/tmp/wakepanel.skip"  # set by onlinescreensaver during its timer wakes
 IDLE = 45
 HEADER_Y = 90  # taps above this leave to the Kindle UI
@@ -62,11 +63,34 @@ def fbink(*args):
     return sh(FBINK, "-q", *args)
 
 
+def out(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("%s: %r", cmd[0], exc)
+        return ""
+
+
 def in_screensaver():
-    r = subprocess.run(
-        ["lipc-get-prop", "com.lab126.powerd", "status"], capture_output=True, text=True
-    )
-    return "Screen Saver" in r.stdout
+    return "Screen Saver" in out("lipc-get-prop", "com.lab126.powerd", "status")
+
+
+def cvm_stopped():
+    # e.g. KOReader paused the stock UI; then it's not ours to pause or resume
+    for pid in out("pidof", "cvm").split():
+        try:
+            with open("/proc/%s/stat" % pid) as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "T":
+                    return True
+        except (OSError, IndexError):
+            pass
+    return False
+
+
+def resume_cvm():
+    if os.path.exists(PAUSED):
+        sh("killall", "-CONT", "cvm")
+        os.remove(PAUSED)
 
 
 def find_touch():
@@ -181,11 +205,7 @@ class Panel:
             self.targets = json.load(r)["targets"]
 
     def fetch_png(self):
-        batt = subprocess.run(
-            ["lipc-get-prop", "com.lab126.powerd", "battLevel"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        batt = out("lipc-get-prop", "com.lab126.powerd", "battLevel").strip()
         url = BASE + "/kindle/panel.png" + ("?batt=" + batt if batt.isdigit() else "")
         with urllib.request.urlopen(url, timeout=4) as r:
             data = r.read()
@@ -205,7 +225,7 @@ class Panel:
 
     # --- states
 
-    def open(self):
+    def show(self):
         flag_age = (
             time.time() - os.path.getmtime(SKIP_FLAG)
             if os.path.exists(SKIP_FLAG)
@@ -214,9 +234,14 @@ class Panel:
         if flag_age is not None and flag_age < 180:
             log.info("timer wake, not opening")
             return
+        if cvm_stopped():
+            log.info("stock UI already paused (KOReader?), not opening")
+            return
+        self.active = True  # before STOP, so close() always resumes
+        self.busy_until = float("inf")  # no taps on the cached image until a refresh
+        open(PAUSED, "w").close()
         sh("killall", "-STOP", "cvm")
         self.touch.grab(True)
-        self.active = True
         self.last_tap = time.time()
         if os.path.exists(PNG):
             fbink("-f", "-g", "file=" + PNG)
@@ -229,7 +254,7 @@ class Panel:
         if not self.active:
             return
         self.touch.grab(False)
-        sh("killall", "-CONT", "cvm")
+        resume_cvm()
         self.active = False
         self.refresh_at = None
         log.info("closed (%s)", then or "power")
@@ -249,7 +274,7 @@ class Panel:
             if not self.targets:
                 self.fetch_targets()
             self.fetch_png()
-        except OSError as exc:  # Wi-Fi still coming up after wake
+        except Exception as exc:  # Wi-Fi coming up, py-play restarting, bad body
             log.info("refresh failed: %r", exc)
             self.refresh_at = time.time() + 1.5
             return
@@ -288,7 +313,7 @@ class Panel:
         try:  # never retried: toggles aren't idempotent
             log.info("action %s -> %s", name, self.post(name))
             self.refresh_at = time.time() + SETTLE
-        except OSError as exc:
+        except Exception as exc:
             log.warning("action %s failed: %r", name, exc)
             self.refresh_at = time.time()
 
@@ -297,7 +322,7 @@ class Panel:
     def run(self, show=False):
         lipc, started, buf = None, 0.0, b""
         if show:
-            self.open()
+            self.show()
         while True:
             if lipc is None or lipc.poll() is not None:  # restart if it exits
                 if time.time() - started < 2:
@@ -335,7 +360,7 @@ class Panel:
     def event(self, words):
         log.info("powerd %s", words)
         if words and words[0] == "outOfScreenSaver":
-            self.open()
+            self.show()
         elif words and words[0] == "goingToScreenSaver":
             self.close()
 
@@ -369,7 +394,7 @@ def main():
     lock.truncate(0)
     lock.write(str(os.getpid()))  # stop.sh reads it
     lock.flush()
-    sh("killall", "-CONT", "cvm")  # a respawn after SIGKILL may find the UI paused
+    resume_cvm()  # a respawn after SIGKILL may find the UI still paused by us
     panel = Panel(touch)
     for sig in (signal.SIGTERM, signal.SIGHUP):  # so finally runs on stop
         signal.signal(sig, lambda *_: sys.exit(0))
@@ -377,6 +402,7 @@ def main():
         panel.run(show=cmd == "show")
     finally:  # never leave the Kindle UI frozen
         panel.close()
+        lock.truncate(0)  # so stop.sh can't kill a reused pid
 
 
 if __name__ == "__main__":

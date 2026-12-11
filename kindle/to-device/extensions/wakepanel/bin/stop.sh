@@ -1,5 +1,13 @@
 #!/bin/sh
 stop wakepanel 2>/dev/null
-[ -s /tmp/wakepanel.lock ] && kill `cat /tmp/wakepanel.lock` 2>/dev/null
-sleep 1
-killall -CONT cvm 2>/dev/null  # in case it died with the UI paused
+PID=`cat /tmp/wakepanel.lock 2>/dev/null`
+# only if that pid is still the daemon (pids get reused)
+if [ -n "$PID" ] && grep -q wakepanel.py /proc/$PID/cmdline 2>/dev/null; then
+	kill $PID
+	sleep 1
+fi
+# in case it died while it had the UI paused
+if [ -e /tmp/wakepanel.paused ]; then
+	killall -CONT cvm
+	rm -f /tmp/wakepanel.paused
+fi
