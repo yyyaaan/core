@@ -94,7 +94,8 @@ Next on the server:
 - [x] Wake panel layout settled 2026-12-11 (layout A); py-play `panel.png` / `panel.json` / `action` built, not yet deployed
 - [ ] Deploy: add `KINDLE_PANEL_KEY` to `play.env`, `task infra:secrets`, merge, sync
 - [x] Wake panel server side deployed and tested (#120)
-- [ ] Wake panel daemon: written, not yet run on the device (touch axes, lipc event names, FBInk flags to confirm)
+- [x] Wake panel daemon verified on the device 2026-12-11: open on wake, actions, header → Kindle UI, power, idle sleep; running from KUAL Start
+- [ ] Wake panel: Start at boot after a day of use
 
 ## Online Screensaver notes
 
@@ -158,7 +159,7 @@ Put `Update_python3_0.15.N_install_pw2_and_up.bin` in `mrpackages/` and run MRPI
 - Daemon (`wakepanel.py`): listens to `lipc-wait-event -m com.lab126.powerd outOfScreenSaver,goingToScreenSaver` (restarted if it exits). On wake: `killall -STOP cvm`, grab the touchscreen (`EVIOCGRAB`; taps made before the grab stay queued in the paused UI and run on resume, so wait for the panel before tapping), draw the last panel from `/tmp/wakepanel.png` at once, then fetch a fresh one, retrying every 1.5 s while Wi-Fi comes up. Taps are ignored until that first refresh, so nothing acts on the stale image. If `cvm` is already stopped (KOReader), the panel doesn't open; `/tmp/wakepanel.paused` marks a pause that is ours, and only then do the daemon, its restart and `stop.sh` resume `cvm`. Tap: black fill on the tile (FBInk `--cls`, DU waveform), one POST, redraw 1 s later, taps ignored until then.
 - Exits: power press (`goingToScreenSaver`) → ungrab + `killall -CONT cvm`, the Kindle shows the screensaver; 45 s without taps → the same, then `powerd powerButton 1`; tap the header (y < 90, the "Home" title) → resume and open the Kindle home screen (the way to KUAL and books). A `finally` and the SIGTERM/SIGHUP handlers always resume `cvm`; any error from py-play only skips that refresh or action.
 - Timer wakes: Online Screensaver's `update.sh` touches `/tmp/wakepanel.skip` around its `wakeUp` … `powerButton`, and the daemon skips wakes while the flag is under 3 min old.
-- Touch: the device with `ABS_MT_POSITION_X` in `/proc/bus/input/devices` (override `WAKEPANEL_DEV`), scaled by its `EVIOCGABS` range. If taps land in the wrong place, `wakepanel.py touch-test` prints mapped coordinates; fix with `WAKEPANEL_TOUCH=swap,flipx,flipy`.
+- Touch: the device with `ABS_MT_POSITION_X` in `/proc/bus/input/devices` (override `WAKEPANEL_DEV`), scaled by its `EVIOCGABS` range. On the PW2 it is `/dev/input/event1`, multitouch, ranges 0–757 × 0–1023 (already screen pixels, no swap/flip), and it reports each lift twice (`ABS_MT_TRACKING_ID -1`, `BTN_TOUCH 0`), so a lift only counts after a press. If taps land in the wrong place, `wakepanel.py touch-test` prints mapped coordinates; fix with `WAKEPANEL_TOUCH=swap,flipx,flipy`.
 - Run: KUAL → Wake panel → Start (background, until reboot) or Start at boot (upstart job `wakepanel`, respawns). Log `/tmp/wakepanel.log`. Testing over SSH: `bin/run.sh show` opens the panel immediately.
 - Fallback with no daemon: a KUAL menu calling `/kindle/action/<name>` with `curl` (not built).
 

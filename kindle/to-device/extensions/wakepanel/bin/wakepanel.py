@@ -125,7 +125,7 @@ class Touch:
         self.rx = self._range(MT_X if self.mt else ABS_X)
         self.ry = self._range(MT_Y if self.mt else ABS_Y)
         self.x = self.y = None
-        self.up = False
+        self.down = self.up = False
         self.grabbed = False
         log.info("touch %s mt=%s x=%s y=%s", path, self.mt, self.rx, self.ry)
 
@@ -166,10 +166,13 @@ class Touch:
                     self.x = val
                 elif typ == EV_ABS and code in (MT_Y, ABS_Y):
                     self.y = val
-                elif (typ == EV_ABS and code == MT_ID and val == -1) or (
-                    typ == EV_KEY and code == BTN_TOUCH and val == 0
+                elif (typ == EV_ABS and code == MT_ID) or (
+                    typ == EV_KEY and code == BTN_TOUCH
                 ):
-                    self.up = True
+                    lifted = val == (-1 if typ == EV_ABS else 0)
+                    # the PW2 reports a lift twice (MT_ID -1 and BTN_TOUCH 0)
+                    self.up = self.up or (lifted and self.down)
+                    self.down = not lifted
                 elif typ == EV_SYN and self.up:
                     self.up = False
                     if self.x is not None and self.y is not None:
