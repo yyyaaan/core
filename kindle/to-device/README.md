@@ -19,7 +19,7 @@ The gitignored packages come from NiLuJe's snapshots thread, https://www.mobiler
 - `config.sh`: `IMAGE_URI` points at the HA test image, `TEST_DOMAIN` is the HA IP, `SCREENSAVERFILE` is `bg_ss00.png` (the name linkss uses on the PW2; the fork used the Touch's `bg_xsmall`), schedule every 15 min from 06:00 to 23:00 and every 120 min at night.
 - `checkschedule.sh`: `source ./config.sh` and `./utils.sh` (busybox searches PATH without the `./`).
 - `update.sh`: quoted the `WEBHOOKADR` test so an empty value no longer errors.
-- `update.sh`: after a timer wake, restarts Wi-Fi when the ping test fails for about 10 s, defers suspend for 120 s, and logs the Wi-Fi state on failure. `config.sh`: `NETWORK_TIMEOUT=60`.
+- `update.sh`: on a timer wake (powerd in `Screen Saver`, Wi-Fi stays off) wakes the UI with `powerd wakeUp` straight away, downloads, then returns to the screensaver with `powerd powerButton`; logs `diag:` lines on failure. Downloads retry 3 times with `curl -f`. Fixed the unset `DONOTRETRY` test. `config.sh`: `NETWORK_TIMEOUT=60`.
 
 ## Copying
 

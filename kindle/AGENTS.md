@@ -83,7 +83,7 @@ Done:
 
 Next on the Kindle:
 - [x] Timer wakes work and follow the schedule (night of 2026-12-10)
-- [ ] Confirm the Wi-Fi restart fix: timer wakes log `Network back after WiFi restart` and `Screen saver image file updated`
+- [x] UI-wake fix confirmed 2026-12-11: every timer wake downloads in about 4 s (one miss at 13:22, cause unknown)
 
 Next on the server:
 - [ ] py-play `kindle` module: `/kindle.png` + LAN NodePort + HA token Secret
@@ -96,7 +96,9 @@ Next on the server:
 - `SCREENSAVERFILE` is `bg_ss00.png`, the name linkss uses on the PW2. Keep it the only file in `linkss/screensavers/`; after adding or removing files there, KUAL → Screen Savers → Restart framework now.
 - The image must be exactly 758×1024 and 8-bit grayscale PNG (`eips` rejects anything else).
 - `TEST_DOMAIN` is pinged before each download; it's the HA IP to avoid DNS.
-- After a **timer** wake the Kindle doesn't reconnect Wi-Fi on its own (manual wakes do): on the first night every timer wake logged `No internet connection after 30 seconds`. `update.sh` now pings for about 10 s, then restarts Wi-Fi (`wirelessEnable` 0 → 1), waits up to `NETWORK_TIMEOUT` (60) attempts, and logs `wirelessEnable`/`cmState` when it fails. It also asks powerd to defer suspend for 120 s.
+- After a **timer** wake the Kindle keeps Wi-Fi off (`cmState=NA`); manual wakes reconnect. Restarting Wi-Fi (`wirelessEnable` 0 → 1) doesn't help, and `deferSuspend` is refused in that state (`lipcPropErrInvalidState`). So `update.sh` tries one ping; if that fails and powerd says `Screen Saver`, it wakes the UI with `lipc-set-prop -i com.lab126.powerd wakeUp 1`, downloads, and goes back to the screensaver with `powerButton 1` (both verified by hand on 2026-12-11). The screen shows the book page for a few seconds on each timer update. Failures log `diag:` lines (powerd state, `wlan0`).
+- Downloads use `curl -f` (an HTTP error is a failure, not a PNG) with 3 attempts, 3 s apart; each miss logs `Download attempt N failed`.
+- `lipc-probe -v com.lab126.powerd` / `com.lab126.wifid` lists the available properties. Its output includes saved Wi-Fi networks and credentials' usernames: never commit it.
 - Log: `/tmp/onlinescreensaver.log` on the Kindle.
 - The folder must be named `onlinescreensaver`: scripts hardcode `/mnt/us/extensions/onlinescreensaver`.
 - Battery: `update.sh` POSTs `{"kindle_battery": "<n>"}` to `WEBHOOKADR` (an HA webhook URL) after each refresh while the screensaver is showing. An HA webhook automation can store it in an `input_number`. Alternative: the renderer's route (create `input_number` + `input_boolean` helpers, import the repo's blueprint, set `HA_BATTERY_WEBHOOK`, and patch `update.sh` to add `?batteryLevel=<n>&isCharging=<0|1>` to the image request; the renderer README has the patch). Battery level on the device: `gasgauge-info -c` or `lipc-get-prop com.lab126.powerd battLevel`.

@@ -13,3 +13,5 @@ to-device/extensions/MRInstaller/
 /MRInstaller-Kindle-Version/
 # Generated test images and NiLuJe's linkss image
 samples/*.png
+# Device dumps (may contain SSID/MAC)
+/kindle-lipc*.txt

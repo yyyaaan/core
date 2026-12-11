@@ -47,30 +47,49 @@ wait_for_network () {
 }
 
 wifi_state () {
-	echo "wirelessEnable=`lipc-get-prop com.lab126.cmd wirelessEnable 2>&1` cmState=`lipc-get-prop com.lab126.wifid cmState 2>&1`"
+	echo "wirelessEnable=`lipc-get-prop com.lab126.cmd wirelessEnable 2>&1` cmState=`lipc-get-prop com.lab126.wifid cmState 2>&1` wifid.enable=`lipc-get-prop com.lab126.wifid enable 2>&1`"
 }
 
-# timer wakes leave Wi-Fi down; keep powerd from suspending while we reconnect
-OUT=`lipc-set-prop -i com.lab126.powerd deferSuspend 120 2>&1` || logger "deferSuspend failed: $OUT"
+# diagnostics for timer wakes, where Wi-Fi stays down
+diag () {
+	logger "diag: powerd=[`lipc-get-prop com.lab126.powerd status 2>&1 | head -1`]"
+	logger "diag: wlan0=[`ifconfig wlan0 2>&1 | grep -o -e 'UP' -e 'inet addr:[0-9.]*' | tr '\n' ' '`]"
+}
 
+# Timer wakes keep Wi-Fi off (cmState=NA; restarting it doesn't help), manual wakes reconnect.
+# So wake the UI like the power button does, fetch, then go back to the screensaver.
 CONNECTED=0
-if wait_for_network 10; then
+RESLEEP=0
+if wait_for_network 1; then
 	CONNECTED=1
 else
-	logger "No network after wake ($(wifi_state)), restarting WiFi"
-	lipc-set-prop com.lab126.cmd wirelessEnable 0
-	sleep 2
-	lipc-set-prop com.lab126.cmd wirelessEnable 1
+	# in screensaver (timer wake) Wi-Fi never comes back on its own: wake the UI right away
+	if lipc-get-prop com.lab126.powerd status | grep -q "Screen Saver"; then
+		logger "Timer wake, waking UI"
+		lipc-set-prop -i com.lab126.powerd wakeUp 1
+		RESLEEP=1
+	fi
 	if wait_for_network ${NETWORK_TIMEOUT}; then
 		CONNECTED=1
-		logger "Network back after WiFi restart"
+		logger "Network up"
 	else
-		logger "No internet connection after WiFi restart, aborting ($(wifi_state))"
+		logger "No internet connection after ${NETWORK_TIMEOUT} attempts, aborting ($(wifi_state))"
+		diag
 	fi
 fi
 
+# -f: HTTP errors fail instead of saving an error page as the PNG
+fetch_image () {
+	for TRY in 1 2 3; do
+		curl -fsSkL -m 30 "$IMAGE_URI" -o $TMPFILE && return 0
+		logger "Download attempt $TRY failed"
+		sleep 3
+	done
+	return 1
+}
+
 if [ 1 -eq $CONNECTED ]; then
-	if curl -kl $IMAGE_URI -o $TMPFILE; then
+	if fetch_image; then
 		mv $TMPFILE $SCREENSAVERFILE
 		logger "Screen saver image file updated"
                 # refresh screen
@@ -95,10 +114,16 @@ EOF
                 )
 	else
 		logger "Error updating screensaver"
-		if [ 1 -eq $DONOTRETRY ]; then
+		if [ "1" = "$DONOTRETRY" ]; then
 			touch $SCREENSAVERFILE
 		fi
 	fi
+fi
+
+# back to the screensaver, which shows the new image
+if [ 1 -eq $RESLEEP ]; then
+	logger "Back to screensaver"
+	lipc-set-prop -i com.lab126.powerd powerButton 1
 fi
 
 # disable wireless if necessary
