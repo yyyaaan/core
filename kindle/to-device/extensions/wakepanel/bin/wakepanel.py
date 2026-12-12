@@ -392,6 +392,9 @@ class Panel:
         old, self.shown = self.shown, new
         if old is None or new is None:
             fbink("-g", "file=" + SHOWN)
+            log.info(
+                "full redraw (%s)", "new panel format?" if new is None else "first"
+            )
             return
         changed = bands(old, new)
         if not changed:
