@@ -34,6 +34,7 @@ SCHEDULE="00:00-06:00=120 06:00-23:00=15 23:00-24:00=120"
 # URL of screensaver image. This really must be in the EXACT resolution of
 # your Kindle's screen (e.g. 600x800 or 758x1024) and really must be PNG.
 #IMAGE_URI="http://enter.the.domain/here/and/the/path/to/the/image.png"
+PANEL_URI="http://192.168.4.81:30799/kindle/panel.png"  # wake panel cache, so the next wake has nothing to redraw
 IMAGE_URI="http://192.168.4.81:30799/kindle.png"  # py-play; static test: http://192.168.4.81:8123/local/kindle/kindle-test.png
 
 # folder that holds the screensavers

@@ -98,6 +98,9 @@ if [ 1 -eq $CONNECTED ]; then
 	if fetch_image; then
 		mv $TMPFILE $SCREENSAVERFILE
 		logger "Screen saver image file updated"
+		if [ -n "$PANEL_URI" ] && curl -fsS -m 15 "$PANEL_URI${BATT:+?batt=$BATT}" -o /tmp/wakepanel.timer; then
+			mv /tmp/wakepanel.timer /tmp/wakepanel.png
+		fi
                 # refresh screen
                 lipc-get-prop com.lab126.powerd status | grep "Screen Saver" && (
                      logger "Updating image on screen"

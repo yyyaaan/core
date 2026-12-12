@@ -20,12 +20,15 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zlib
 
 BASE = "http://192.168.4.81:30799"
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEY_FILE = os.path.join(HERE, "..", "key")  # KINDLE_PANEL_KEY, not in git
 FBINK = "/mnt/us/usbnet/bin/fbink"
 PNG = "/tmp/wakepanel.png"  # last panel, drawn instantly on the next wake
+SHOWN = "/tmp/wakepanel.shown.png"  # our copy of what's on screen; update.sh swaps PNG
+WAVEFORM = "GL16"  # partial redraws without a flash; GC16 if they ghost
 LOCKSCREEN = "/mnt/us/linkss/screensavers/bg_ss00.png"  # same file as onlinescreensaver
 LOCK = "/tmp/wakepanel.lock"
 PAUSED = "/tmp/wakepanel.paused"  # exists while we hold cvm stopped
@@ -120,17 +123,67 @@ def find_device(bitmap, bit):
     return None
 
 
+def snapshot():
+    """Copy PNG to SHOWN (one read, so drawing and diffing see the same image)."""
+    try:
+        with open(PNG, "rb") as f:
+            data = f.read()
+        with open(SHOWN, "wb") as f:
+            f.write(data)
+    except OSError:
+        return None
+    return data
+
+
+def png_rows(data):
+    """Pixel rows of py-play's unfiltered 8-bit gray PNG; None for any other PNG."""
+    if not data:
+        return None
+    pos, ihdr, idat = 8, None, []
+    while pos + 8 <= len(data):
+        n, kind = struct.unpack(">I4s", data[pos : pos + 8])
+        body = data[pos + 8 : pos + 8 + n]
+        if kind == b"IHDR":
+            ihdr = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat.append(body)
+        pos += 12 + n
+    if ihdr != (W, H, 8, 0, 0, 0, 0):
+        return None
+    try:
+        raw = zlib.decompress(b"".join(idat))
+    except zlib.error:
+        return None
+    rows = [raw[y * (W + 1) : (y + 1) * (W + 1)] for y in range(H)]
+    if len(raw) != H * (W + 1) or any(r[0] for r in rows):  # filtered rows can't diff
+        return None
+    return rows
+
+
+def bands(old, new, gap=16):
+    """[top, bottom) row ranges that differ, merging ones closer than gap."""
+    out = []
+    for y in range(H):
+        if old[y] != new[y]:
+            if out and y - out[-1][1] <= gap:
+                out[-1][1] = y + 1
+            else:
+                out.append([y, y + 1])
+    return out
+
+
 def power_keys(fd):
-    """Count power presses queued on fd (not grabbed: powerd keeps its copy)."""
-    n = 0
+    """Times of queued power presses (fd not grabbed: powerd keeps its copy)."""
+    out = []
     while True:
         try:
             data = os.read(fd, EV.size * 64)
         except BlockingIOError:
-            return n
+            return out
         for i in range(0, len(data) - EV.size + 1, EV.size):
-            _, _, typ, code, val = EV.unpack_from(data, i)
-            n += typ == EV_KEY and code == KEY_POWER and val == 1
+            sec, usec, typ, code, val = EV.unpack_from(data, i)
+            if typ == EV_KEY and code == KEY_POWER and val == 1:
+                out.append(sec + usec / 1e6)
 
 
 class Touch:
@@ -218,6 +271,8 @@ class Panel:
         self.last_tap = 0.0
         self.refresh_at = None  # when to fetch + redraw next; None = nothing pending
         self.busy_until = 0.0  # ignore taps until the redraw after an action
+        self.shown = None  # png_rows of what's on screen; None = unknown
+        self.opened_at = 0.0
 
     # --- HTTP
 
@@ -260,13 +315,16 @@ class Panel:
             log.info("stock UI already paused (KOReader?), not opening")
             return
         self.active = True  # before STOP, so close() always resumes
+        self.opened_at = time.time()
         self.busy_until = float("inf")  # no taps on the cached image until a refresh
         open(PAUSED, "w").close()
         sh("killall", "-STOP", "cvm")
         self.touch.grab(True)
         self.last_tap = time.time()
-        if os.path.exists(PNG):
-            fbink("-f", "-g", "file=" + PNG)
+        data = snapshot()
+        self.shown = png_rows(data)
+        if data:
+            fbink("-f", "-g", "file=" + SHOWN)
         else:
             fbink("-c", "-m", "-y", "20", "Loading...")
         self.refresh_at = time.time()
@@ -282,7 +340,7 @@ class Panel:
         log.info("closed (%s)", then)
         if then == "sleep":
             # the resumed UI may act on a queued power press itself; don't toggle twice
-            for _ in range(4):
+            for _ in range(12):  # up to 3 s
                 time.sleep(0.25)
                 if in_screensaver():
                     break
@@ -309,6 +367,10 @@ class Panel:
         if in_screensaver():
             fbink("-f", "-g", "file=" + LOCKSCREEN)
             log.info("lock screen updated")
+        try:  # so the next wake's cached panel is already current
+            self.download("/kindle/panel.png", PNG)
+        except Exception as exc:
+            log.info("panel cache not updated: %r", exc)
 
     def refresh(self):
         try:
@@ -319,10 +381,27 @@ class Panel:
             log.info("refresh failed: %r", exc)
             self.refresh_at = time.time() + 1.5
             return
-        fbink("-g", "file=" + PNG)
+        self.draw()
         self.refresh_at = None
         self.busy_until = 0.0
         self.touch.drain()  # taps made while busy don't count
+
+    def draw(self):
+        # redraw only the rows that changed, without a flash; skip if none did
+        new = png_rows(snapshot())
+        old, self.shown = self.shown, new
+        if old is None or new is None:
+            fbink("-g", "file=" + SHOWN)
+            return
+        changed = bands(old, new)
+        if not changed:
+            log.info("panel unchanged")
+            return
+        fbink("-b", "-g", "file=" + SHOWN)  # framebuffer only
+        for y0, y1 in changed:
+            region = "top=%d,left=0,width=%d,height=%d" % (y0, W, y1 - y0)
+            fbink("-W", WAVEFORM, "--refresh=" + region)
+        log.info("redrew rows %s", changed)
 
     def tap(self, x, y):
         now = time.time()
@@ -351,6 +430,8 @@ class Panel:
             "--cls=top=%d,left=%d,width=%d,height=%d" % (y0, x0, x1 - x0, y1 - y0),
         )
         self.busy_until = now + 10
+        if self.shown:  # the black fill must be redrawn even if the state didn't change
+            self.shown[y0:y1] = [None] * (y1 - y0)
         try:  # never retried: toggles aren't idempotent
             log.info("action %s -> %s", name, self.post(name))
             self.refresh_at = time.time() + SETTLE
@@ -381,9 +462,16 @@ class Panel:
             out = lipc.stdout.fileno()
             fds = [self.touch.fd, out] + ([self.power_fd] if self.power_fd else [])
             ready, _, _ = select.select(fds, [], [], 0.5)
-            if self.power_fd in ready and power_keys(self.power_fd) and self.active:
-                log.info("power key")
-                self.close("sleep")
+            if self.power_fd in ready:
+                presses = power_keys(self.power_fd)
+                # the press that woke us may arrive after show(): only later ones count
+                if self.active and any(t > self.opened_at + 0.3 for t in presses):
+                    log.info("power key")
+                    self.close("sleep")
+                elif presses:
+                    log.info(
+                        "power key ignored (%s)", "wake" if self.active else "closed"
+                    )
             if out in ready:
                 chunk = os.read(out, 4096)  # unbuffered: two events may share a read
                 if not chunk:

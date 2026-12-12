@@ -23,6 +23,7 @@ The gitignored packages come from NiLuJe's snapshots thread, https://www.mobiler
 - `update.sh`: appends `?batt=<battLevel>` to `IMAGE_URI` so py-play can draw the Kindle's battery.
 - `update.sh`: on a timer wake (powerd in `Screen Saver`, Wi-Fi stays off) wakes the UI with `powerd wakeUp` straight away, downloads, then returns to the screensaver with `powerd powerButton`; logs `diag:` lines on failure. Downloads retry 3 times with `curl -f`. Fixed the unset `DONOTRETRY` test. `config.sh`: `NETWORK_TIMEOUT=60`.
 - `update.sh`: touches `/tmp/wakepanel.skip` for the length of a timer wake so the wake panel stays closed; dropped the `eips "Batt:…"` overlay (py-play draws the battery).
+- `update.sh` + `config.sh` (`PANEL_URI`): after each download also saves py-play's wake panel to `/tmp/wakepanel.png`, so the panel shown on the next wake is current.
 
 ## Copying
 

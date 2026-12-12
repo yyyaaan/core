@@ -109,7 +109,7 @@ async def kindle_panel_png(
     batt: int | None = Query(None, ge=0, le=100), _: str = Depends(lan_or_user)
 ):
     """Kindle wake panel with live state; tap areas in /kindle/panel.json."""
-    state = panel.build(await fetch_states(), datetime.now(get_settings().zone))
+    state = panel.build(await fetch_states())
     state.kindle_batt = batt
     return _png(await asyncio.to_thread(panel.png, state))
 

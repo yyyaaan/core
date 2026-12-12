@@ -20,7 +20,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 | `GET /public/spot` | Nordpool FI 15-min spot price chart (Plotly, plotly.js inlined) | Home Assistant |
 | `GET /public/water.jpg` | Water meter crop of Frigate's `tech` camera | Home Assistant |
 | `GET /kindle.png?batt=N` | Kindle lock screen, 758×1024 8-bit gray, rendered per request from HA (LAN only, see Auth); `batt` is also written to HA as `sensor.kindle_battery` | Kindle Online Screensaver, every 15 min; wake panel after it closes |
-| `GET /kindle/panel.png?batt=N` | Kindle wake panel (controls) with live state, same format (LAN only) | Kindle wake panel daemon |
+| `GET /kindle/panel.png?batt=N` | Kindle wake panel (controls) with live state, 758×1024 8-bit gray PNG written without row filters (the Kindle diffs rows to redraw only what changed; keep it that way) (LAN only) | Kindle wake panel daemon |
 | `GET /kindle/panel.json` | Fixed tap areas `{action: [x0, y0, x1, y1]}` for the panel (LAN only) | Kindle wake panel daemon, once |
 | `POST /kindle/action/{name}` | Runs one panel action (204); needs header `X-Panel-Key` = `KINDLE_PANEL_KEY` (403 wrong, 503 unset, 404 unknown) | Kindle wake panel daemon |
 
