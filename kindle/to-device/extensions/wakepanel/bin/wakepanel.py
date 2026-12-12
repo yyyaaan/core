@@ -40,6 +40,7 @@ EV = struct.Struct("llHHi")  # struct input_event, native longs (32-bit on the K
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 ABS_X, ABS_Y, MT_X, MT_Y, MT_ID = 0x00, 0x01, 0x35, 0x36, 0x39
 BTN_TOUCH = 0x14A
+KEY_POWER = 116
 EVIOCGRAB = 0x40044590
 
 
@@ -95,27 +96,41 @@ def resume_cvm():
         os.remove(PAUSED)
 
 
-def find_touch():
-    # the input device with ABS_MT_POSITION_X in /proc/bus/input/devices
-    dev, block = None, []
+def find_device(bitmap, bit):
+    # first eventN whose "B: <bitmap>=" in /proc/bus/input/devices has the bit
+    block = []
     with open("/proc/bus/input/devices") as f:
         for line in f.read().splitlines() + [""]:
             if line:
                 block.append(line)
                 continue
-            handlers = [
-                w for b in block if b.startswith("H: Handlers=") for w in b[12:].split()
+            ev = [
+                w
+                for b in block
+                if b.startswith("H: Handlers=")
+                for w in b[12:].split()
+                if w.startswith("event")
             ]
             for b in block:
-                if b.startswith("B: ABS="):
-                    bits = int("".join(w.zfill(8) for w in b[7:].split()), 16)
-                    ev = [h for h in handlers if h.startswith("event")]
-                    if bits >> MT_X & 1 and ev:
-                        dev = "/dev/input/" + ev[0]
+                if b.startswith("B: %s=" % bitmap) and ev:
+                    words = b.split("=", 1)[1].split()
+                    if int("".join(w.zfill(8) for w in words), 16) >> bit & 1:
+                        return "/dev/input/" + ev[0]
             block = []
-            if dev:
-                return dev
-    raise SystemExit("no multitouch input device found")
+    return None
+
+
+def power_keys(fd):
+    """Count power presses queued on fd (not grabbed: powerd keeps its copy)."""
+    n = 0
+    while True:
+        try:
+            data = os.read(fd, EV.size * 64)
+        except BlockingIOError:
+            return n
+        for i in range(0, len(data) - EV.size + 1, EV.size):
+            _, _, typ, code, val = EV.unpack_from(data, i)
+            n += typ == EV_KEY and code == KEY_POWER and val == 1
 
 
 class Touch:
@@ -194,8 +209,9 @@ class Touch:
 
 
 class Panel:
-    def __init__(self, touch):
+    def __init__(self, touch, power_fd=None):
         self.touch = touch
+        self.power_fd = power_fd  # with cvm paused, powerd sends no goingToScreenSaver
         self.key = open(KEY_FILE).read().strip()
         self.targets = {}
         self.active = False
@@ -264,9 +280,14 @@ class Panel:
         self.active = False
         self.refresh_at = None
         log.info("closed (%s)", then)
-        if then == "sleep" and not in_screensaver():
-            time.sleep(0.5)
-            sh("lipc-set-prop", "-i", "com.lab126.powerd", "powerButton", "1")
+        if then == "sleep":
+            # the resumed UI may act on a queued power press itself; don't toggle twice
+            for _ in range(4):
+                time.sleep(0.25)
+                if in_screensaver():
+                    break
+            else:
+                sh("lipc-set-prop", "-i", "com.lab126.powerd", "powerButton", "1")
         if then in ("sleep", "power"):
             self.update_lockscreen()
         elif then == "ui":
@@ -358,7 +379,11 @@ class Panel:
                 )
                 started, buf = time.time(), b""
             out = lipc.stdout.fileno()
-            ready, _, _ = select.select([self.touch.fd, out], [], [], 0.5)
+            fds = [self.touch.fd, out] + ([self.power_fd] if self.power_fd else [])
+            ready, _, _ = select.select(fds, [], [], 0.5)
+            if self.power_fd in ready and power_keys(self.power_fd) and self.active:
+                log.info("power key")
+                self.close("sleep")
             if out in ready:
                 chunk = os.read(out, 4096)  # unbuffered: two events may share a read
                 if not chunk:
@@ -403,7 +428,11 @@ def main():
         level=logging.INFO, format="%(asctime)s %(message)s", stream=sys.stdout
     )
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
-    touch = Touch(os.environ.get("WAKEPANEL_DEV") or find_touch())
+    touch = Touch(
+        os.environ.get("WAKEPANEL_DEV")
+        or find_device("ABS", MT_X)
+        or sys.exit("no multitouch input device found")
+    )
     if cmd == "touch-test":
         return touch_test(touch)
     lock = open(LOCK, "a")  # "w" would wipe a running instance's pid
@@ -415,7 +444,9 @@ def main():
     lock.write(str(os.getpid()))  # stop.sh reads it
     lock.flush()
     resume_cvm()  # a respawn after SIGKILL may find the UI still paused by us
-    panel = Panel(touch)
+    power = find_device("KEY", KEY_POWER)
+    log.info("power key %s", power)
+    panel = Panel(touch, power and os.open(power, os.O_RDONLY | os.O_NONBLOCK))
     for sig in (signal.SIGTERM, signal.SIGHUP):  # so finally runs on stop
         signal.signal(sig, lambda *_: sys.exit(0))
     try:
