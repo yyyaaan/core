@@ -4,10 +4,10 @@ Actions are an allowlist: a request only picks a target name, never an entity or
 Preview: uv run python -m play.kindle.panel out.png
 """
 
+import struct
 import sys
+import zlib
 from dataclasses import dataclass, field
-from datetime import datetime
-from io import BytesIO
 
 from PIL import Image, ImageDraw
 
@@ -163,7 +163,6 @@ TARGETS = _targets()  # fixed, so the Kindle can fetch them once
 
 @dataclass
 class PanelState:
-    time: str
     inside: float | None = None
     levels: dict[str, int | None] = field(default_factory=dict)  # % per dimmer, 0 = off
     on: dict[str, bool | None] = field(default_factory=dict)  # toggles + sockets
@@ -188,8 +187,8 @@ def _float(v):
         return None
 
 
-def build(states: dict[str, dict], now: datetime) -> PanelState:
-    s = PanelState(time=f"{now:%H:%M}", inside=_float(_state(states, INSIDE)))
+def build(states: dict[str, dict]) -> PanelState:
+    s = PanelState(inside=_float(_state(states, INSIDE)))
     for dim, (_, eid) in DIMMERS.items():
         v = _state(states, eid)
         b = _float(_attr(states, eid, "brightness")) or 255
@@ -296,7 +295,9 @@ def render(s: PanelState) -> Image.Image:
     img = Image.new("L", (W, H), WHITE)
     d = ImageDraw.Draw(img)
     text(d, (M, 32), "Home", 30, bold=True)
-    text(d, (W - M, 34), f"{s.time}   {deg(s.inside)}", 28, anchor="ra")
+    text(
+        d, (W - M, 34), deg(s.inside), 28, anchor="ra"
+    )  # no clock: unchanged panels skip the redraw
 
     _label(d, TARGETS["scene_bright"], "Scenes")
     for name, (label, draw, _) in SCENES.items():
@@ -346,15 +347,30 @@ def render(s: PanelState) -> Image.Image:
     return img
 
 
+def _chunk(kind: bytes, body: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(body))
+        + kind
+        + body
+        + struct.pack(">I", zlib.crc32(kind + body))
+    )
+
+
 def png(s: PanelState) -> bytes:
-    out = BytesIO()
-    render(s).save(out, format="PNG", optimize=True)
-    return out.getvalue()
+    """8-bit gray PNG with no row filters, so the Kindle can diff rows after inflate."""
+    raw = render(s).tobytes()
+    rows = b"".join(b"\0" + raw[y * W : (y + 1) * W] for y in range(H))
+    ihdr = struct.pack(">IIBBBBB", W, H, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(rows, 9))
+        + _chunk(b"IEND", b"")
+    )
 
 
 def sample() -> PanelState:
     return PanelState(
-        time="19:52",
         inside=19.5,
         levels={"living": 29, "bath": 100},
         on={

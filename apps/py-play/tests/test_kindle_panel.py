@@ -1,7 +1,6 @@
-from datetime import datetime
+import zlib
 from io import BytesIO
 from itertools import combinations
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +11,6 @@ from play import main
 from play.config import Settings
 from play.kindle import ha, panel
 
-NOW = datetime(2026, 12, 11, 19, 52, tzinfo=ZoneInfo("Europe/Helsinki"))
 KEY = "test-key"
 
 
@@ -37,8 +35,8 @@ STATES = {
 
 
 def test_build_maps_states():
-    s = panel.build(STATES, NOW)
-    assert (s.time, s.inside) == ("19:52", 19.46)
+    s = panel.build(STATES)
+    assert s.inside == 19.46
     assert s.levels == {"living": 29, "bath": 100}
     assert s.on == {
         "wall": False,
@@ -55,7 +53,7 @@ def test_build_maps_states():
 
 @pytest.mark.parametrize(
     "state",
-    [panel.sample(), panel.build(STATES, NOW), panel.build({}, NOW)],
+    [panel.sample(), panel.build(STATES), panel.build({})],
 )
 def test_render_size_and_mode(state):
     img = Image.open(BytesIO(panel.png(state)))
@@ -206,3 +204,20 @@ def test_tv_turns_off_or_on_by_state(state, service):
         service,
         {"entity_id": eid},
     )
+
+
+def test_png_is_unfiltered_and_matches_render():
+    data = panel.png(panel.sample())
+    img = Image.open(BytesIO(data))
+    assert (img.size, img.mode) == ((758, 1024), "L")
+    assert img.tobytes() == panel.render(panel.sample()).tobytes()
+    # the Kindle diffs inflated rows directly: every row's filter byte must be 0
+    pos, idat = 8, b""
+    while pos < len(data):
+        n = int.from_bytes(data[pos : pos + 4], "big")
+        if data[pos + 4 : pos + 8] == b"IDAT":
+            idat += data[pos + 8 : pos + 8 + n]
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    assert len(raw) == 1024 * 759
+    assert all(raw[y * 759] == 0 for y in range(1024))

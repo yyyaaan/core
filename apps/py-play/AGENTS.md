@@ -20,7 +20,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 | `GET /public/spot` | Nordpool FI 15-min spot price chart (Plotly, plotly.js inlined) | Home Assistant |
 | `GET /public/water.jpg` | Water meter crop of Frigate's `tech` camera | Home Assistant |
 | `GET /kindle.png?batt=N` | Kindle lock screen, 758×1024 8-bit gray, rendered per request from HA (LAN only, see Auth); `batt` is also written to HA as `sensor.kindle_battery` | Kindle Online Screensaver, every 15 min; wake panel after it closes |
-| `GET /kindle/panel.png?batt=N` | Kindle wake panel (controls) with live state, same format (LAN only) | Kindle wake panel daemon |
+| `GET /kindle/panel.png?batt=N` | Kindle wake panel with live state (LAN only). Written without PNG row filters: the Kindle diffs rows to redraw only what changed, so keep it that way | Kindle wake panel daemon; Online Screensaver caches it |
 | `GET /kindle/panel.json` | Fixed tap areas `{action: [x0, y0, x1, y1]}` for the panel (LAN only) | Kindle wake panel daemon, once |
 | `POST /kindle/action/{name}` | Runs one panel action (204); needs header `X-Panel-Key` = `KINDLE_PANEL_KEY` (403 wrong, 503 unset, 404 unknown) | Kindle wake panel daemon |
 
@@ -30,7 +30,7 @@ FastAPI app in the `web` namespace. No browser: every upstream is fetched with h
 
 - `config.py`: all settings (`pydantic-settings`, env vars). `TZ` comes from the `tz-config` secret, `SMTP2GO_API_KEY` from `email-credentials`, the auth settings from `play-credentials`.
 - `digest/`: `bbc.py` (fixtures), `hok.py` (Bonus tuplana), `migri.py` (citizenship processing time), `build.py` (assemble + cache), rendered with `templates/digest.html` (email-safe inline styles).
-- `kindle/`: `ha.py` (HA states + daily forecast -> `Snapshot`; entity IDs live here), `render.py` (Pillow drawing, vendored Liberation Sans in `fonts/` because the slim image has no fonts), `panel.py` (wake panel: entities, fixed tap targets, render, and `resolve()` mapping a target name to an HA service call; the request picks only a name, never an entity or service). Preview without HA: `uv run python -m play.kindle.render out.png`, `uv run python -m play.kindle.panel out.png`. Layout and design decisions: `kindle/AGENTS.md`.
+- `kindle/`: `ha.py` (HA states + daily forecast -> `Snapshot`; entity IDs live here), `render.py` (Pillow drawing, vendored Liberation Sans in `fonts/` because the slim image has no fonts), `panel.py` (wake panel: entities, fixed tap targets, render, and `resolve()` mapping a target name to an HA service call; the request picks only a name, never an entity or service). Preview without HA: `uv run python -m play.kindle.render out.png`, `uv run python -m play.kindle.panel out.png`. Entities, layout and design decisions: `kindle/AGENTS.md`.
 - `energy/`: `spot.py` (Elering prices + chart, cached per quarter-hour), `water.py` (Pillow crop).
 - `mail.py`: SMTP2GO MIME endpoint. `httpclient.py`: shared `httpx.AsyncClient` factory.
 
