@@ -29,6 +29,7 @@ FBINK = "/mnt/us/usbnet/bin/fbink"
 PNG = "/tmp/wakepanel.png"  # last panel, drawn instantly on the next wake
 SHOWN = "/tmp/wakepanel.shown.png"  # our copy of what's on screen; update.sh swaps PNG
 WAVEFORM = "GL16"  # partial redraws without a flash; GC16 if they ghost
+OPEN_DRAW = ["-W", "GC16"]  # first draw on wake, no black flash; ["-f"] if it ghosts
 LOCKSCREEN = "/mnt/us/linkss/screensavers/bg_ss00.png"  # same file as onlinescreensaver
 LOCK = "/tmp/wakepanel.lock"
 PAUSED = "/tmp/wakepanel.paused"  # exists while we hold cvm stopped
@@ -324,7 +325,7 @@ class Panel:
         data = snapshot()
         self.shown = png_rows(data)
         if data:
-            fbink("-f", "-g", "file=" + SHOWN)
+            fbink(*OPEN_DRAW, "-g", "file=" + SHOWN)
         else:
             fbink("-c", "-m", "-y", "20", "Loading...")
         self.refresh_at = time.time()
