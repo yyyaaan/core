@@ -21,6 +21,11 @@ variable "tunnel_id" {
   type        = string
 }
 
+variable "mac_tunnel_id" {
+  description = "The home Mac's tunnel (AriM4). Only its routes are managed here, never the tunnel or its token."
+  type        = string
+}
+
 variable "tunnel_origin" {
   type    = string
   default = "http://traefik.traefik.svc.cluster.local:8080"
