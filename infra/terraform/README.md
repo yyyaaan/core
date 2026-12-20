@@ -6,6 +6,7 @@ OpenTofu with the Cloudflare provider v5. It runs only in the `tofu` GitHub work
 |------|------|
 | `access.tf` | Identity providers (Google, one-time PIN), the `admins` and `users` groups, reusable policies, one Access app per gated host, the bypass apps, the wildcard default-deny |
 | `tunnel.tf` | Routes of the existing tunnel, and one CNAME per hostname served from the cluster. The tunnel itself and its token are not managed |
+| `mac.tf` | The home Mac's own tunnel (`AriM4`, made by hand): its routes, the `shiba` (browser SSH) and `akita` (browser VNC) CNAMEs and admins-only Access apps, and the short-lived SSH certificate CA whose public key is the `mac_ssh_ca_public_key` output. The Mac turns access on and off by starting and stopping cloudflared |
 | `r2.tf` | The `static` bucket (imported) and its lifecycle rules |
 | `versions.tf` | Provider pin, R2 state backend, state encryption |
 
@@ -32,7 +33,7 @@ OpenTofu with the Cloudflare provider v5. It runs only in the `tofu` GitHub work
 | secret | `ACCESS_ADMIN_EMAILS`, `ACCESS_USER_EMAILS` | JSON lists, e.g. `["a@x.fi"]`; `[]` for none |
 | secret | `ACCESS_GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
 | variable | `ACCESS_GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| variable | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_TEAM_NAME`, `CLOUDFLARE_TUNNEL_ID` | From the dashboard |
+| variable | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_TEAM_NAME`, `CLOUDFLARE_TUNNEL_ID`, `CLOUDFLARE_MAC_TUNNEL_ID` | From the dashboard |
 | variable | `ACCESS_FAIL_CLOSED` | Optional; fail-closed is on unless this is `false`. Set `false` only as an emergency switch, or on a fresh setup until every public host has been checked |
 
 ## Working with it
