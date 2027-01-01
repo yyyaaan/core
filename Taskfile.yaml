@@ -10,6 +10,9 @@ includes:
   web:
     taskfile: ./apps/py-web/Taskfile.yaml
     dir: ./apps/py-web
+  poller:
+    taskfile: ./apps/bash-poller/Taskfile.yaml
+    dir: ./apps/bash-poller
 
 tasks:
   lint-helm:

@@ -22,7 +22,11 @@ jobs:
           enable-cache: true
 
       - name: Run Ruff check
-        run: uv run --only-dev ruff check apps/bash-poller/src/poller/
+        run: uv run --only-dev ruff check apps/bash-poller/
+
+      # ffmpeg is on the runner image; without it the video test is skipped
+      - name: Run tests
+        run: uv run --only-dev pytest -q apps/bash-poller/tests
 
       - name: Check shell scripts
         run: |

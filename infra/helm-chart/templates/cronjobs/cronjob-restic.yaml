@@ -59,6 +59,25 @@ spec:
             - name: dump-volume
               mountPath: /db-dump
               readOnly: true
+          {{- if $.Values.restic.hostPathRing }}
+          # Ring only keeps its snapshots for days. Own snapshot, so the configs' host+paths group stays as is
+          - name: restic-backup-ring
+            image: "{{ $.Values.restic.image.repository }}:{{ $.Values.restic.image.tag }}"
+            args:
+            - -r
+            - {{ $.Values.restic.resticRepository | quote }}
+            - backup
+            - /ring-images
+            securityContext:
+              runAsUser: 0
+            envFrom:
+            - secretRef:
+                name: restic-credentials
+            volumeMounts:
+            - name: ring-images
+              mountPath: /ring-images
+              readOnly: true
+          {{- end }}
           containers:
           # runs after the backup; a failed prune retries without backing up again
           - name: restic-retention
@@ -87,3 +106,9 @@ spec:
               type: Directory
           - name: dump-volume
             emptyDir: {}
+          {{- if $.Values.restic.hostPathRing }}
+          - name: ring-images
+            hostPath:
+              path: {{ $.Values.restic.hostPathRing }}
+              type: DirectoryOrCreate  # empty until the poller's first image
+          {{- end }}
