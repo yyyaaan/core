@@ -1,0 +1,17 @@
+{{- if .Values.ring.loginPod }}
+# short-lived, for `task poller:ring-login`; never enabled through ArgoCD
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ring-login
+  namespace: {{ .Values.ring.namespace }}
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 1800
+  containers:
+  - name: ring-login
+    {{- include "ring.container" . | nindent 4 }}
+    command: ["sleep", "1800"]
+  volumes:
+    {{- include "ring.volumes" . | nindent 4 }}
+{{- end }}

@@ -48,3 +48,38 @@ elenia:
     limits:
       cpu: "100m"
       memory: "200Mi"
+
+# saves Ring cameras' own periodic snapshots and makes timelapses; sign in once with `task poller:ring-login`
+ring:
+  enabled: true
+  loginPod: false  # only set by `task poller:ring-login`
+  namespace: home-internal
+  schedule: "1-59/5 * * * *"    # more often than Ring's own interval, so no snapshot is missed
+  videoSchedule: "40 3 * * *"   # daily: makes the weekly, monthly and yearly videos that are due
+  timezone: "Europe/Helsinki"
+  weeklyKeep: 12                # weekly videos per camera; images, monthly and yearly are kept
+  latitude: "60.2"              # city level, decides which images count as daylight
+  longitude: "24.9"
+  image:
+    <<: *imageConfig
+  envFromSecretList:
+    - tz-config
+  mqtt:
+    host: mqtt-service.home-internal.svc.cluster.local
+    secret: frigate-credentials  # FRIGATE_MQTT_USER, FRIGATE_MQTT_PASSWORD
+  hostPathMedia: /mnt/kingston/share/media
+  hostPathForData: /mnt/kingston/home/data/app  # ring_state.json: login tokens, camera names
+  resources:
+    requests:
+      cpu: "10m"
+      memory: "50Mi"
+    limits:
+      cpu: "100m"
+      memory: "200Mi"
+  videoResources:
+    requests:
+      cpu: "100m"
+      memory: "200Mi"
+    limits:
+      cpu: "1000m"
+      memory: "1024Mi"

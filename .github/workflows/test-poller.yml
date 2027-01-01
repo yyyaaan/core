@@ -22,7 +22,14 @@ jobs:
           enable-cache: true
 
       - name: Run Ruff check
-        run: uv run --only-dev ruff check apps/bash-poller/src/poller/
+        run: uv run --only-dev ruff check apps/bash-poller/
+
+      # without ffmpeg the video test would be skipped
+      - name: Install ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+
+      - name: Run tests
+        run: uv run --only-dev pytest -q apps/bash-poller/tests
 
       - name: Check shell scripts
         run: |

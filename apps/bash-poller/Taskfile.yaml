@@ -5,3 +5,12 @@ tasks:
     desc: "Run poller local image"
     cmds:
       - docker run -it --name poller poller:local sh -c "tail -f /dev/null"
+
+  ring-login:
+    desc: "Sign in to Ring for the snapshot collector (host only, asks for email, password and code)"
+    interactive: true
+    cmds:
+      - defer: kubectl -n home-internal delete pod ring-login --ignore-not-found --wait=false
+      - helm template poller ./helm-chart -s templates/pod-ring-login.yaml --set ring.loginPod=true | kubectl apply -f -
+      - kubectl -n home-internal wait --for=condition=Ready pod/ring-login --timeout=180s
+      - kubectl -n home-internal exec -it ring-login -- python /app/ring_login.py

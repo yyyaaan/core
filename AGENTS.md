@@ -8,7 +8,7 @@ Personal monorepo (private project): Python + Rust services and the Helm/ArgoCD 
 |------|------|
 | `apps/py-play/` | FastAPI app: daily digest email (football, S-Bonus, Migri processing time), spot price chart, water meter camera crop, Kindle lock screen and control panel. Browser-free scraping (httpx). Own Helm chart, `web` ns. See `apps/py-play/AGENTS.md` |
 | `apps/py-web/` | FastAPI + Jinja2 + HTMX personal site. Zero-Node. See `apps/py-web/AGENTS.md` |
-| `apps/bash-poller/` | CronJob workloads (Elenia energy, FFmpeg/timelapse), shell + Python helpers |
+| `apps/bash-poller/` | CronJob workloads (Elenia energy, FFmpeg/timelapse, Ring snapshots), shell + Python helpers |
 | `packages/py-scout/` | CLI price scans through the user's own Chrome over CDP (Marriott first). Not deployed. See `packages/py-scout/AGENTS.md` |
 | `crates/rs-y-one/` | Rust learning project (tokio, serde, anyhow) |
 | `infra/` | Platform Helm chart, ArgoCD app-of-apps, cluster bootstrap, Cloudflare config as code (`infra/terraform/`). See `infra/AGENTS.md` |
@@ -42,7 +42,7 @@ py-play's private routes need a Cloudflare Access token. Locally: `ALLOW_LOCAL_A
 
 ## How changes ship
 
-- PR → CI (`test-play`, `test-web`: ruff + pytest, results as one PR comment per app updated in place by `.github/scripts/test_comment.py`; `test-poller`: ruff, shellcheck, inline init script compiles; `lint-helm` on any YAML; `tofu`: fmt, validate and plan for `infra/terraform/`, with the changed resources as a PR comment; skipped on Dependabot PRs, which get no secrets).
+- PR → CI (`test-play`, `test-web`: ruff + pytest, results as one PR comment per app updated in place by `.github/scripts/test_comment.py`; `test-poller`: ruff, pytest, shellcheck, inline init script compiles; `lint-helm` on any YAML; `tofu`: fmt, validate and plan for `infra/terraform/`, with the changed resources as a PR comment; skipped on Dependabot PRs, which get no secrets).
 - Merge to `main` → `build-<app>.yml` (thin caller of the reusable `_image.yml`) builds the arm64 image to `ghcr.io/yyyaaan/core/<app>` and, in the same run, opens a PR bumping the image tag in the app's values → ArgoCD (watching `main`, manual sync) deploys. If a bump is missing, re-run or manually dispatch the build on `main`; it bumps too.
 - Merge to `main` with changes under `infra/terraform/` → the `tofu` workflow plans again and, if there are changes, its `apply` job waits in the `cloudflare` GitHub Environment until the owner approves it in the Actions run.
 - `main` is protected by the `protect-main` ruleset: PR only, squash only, no force-push or deletion, no bypass. So `main` is production. Never run `helm upgrade`/`install` or `kubectl apply` as a way to deploy; propose a change instead.
