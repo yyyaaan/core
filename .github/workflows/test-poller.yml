@@ -24,7 +24,10 @@ jobs:
       - name: Run Ruff check
         run: uv run --only-dev ruff check apps/bash-poller/
 
-      # ffmpeg is on the runner image; without it the video test is skipped
+      # without ffmpeg the video test would be skipped
+      - name: Install ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+
       - name: Run tests
         run: uv run --only-dev pytest -q apps/bash-poller/tests
 
